@@ -108,6 +108,7 @@ fun ContactFilterSettings(
         prefs.deselectedContactSources = newDeselected
         val shown = ContactsCache.applyFilter(context)
         if (shown >= 0) shownCount = shown
+        totalCount = ContactsCache.totalCount
         onChanged()
     }
 
@@ -116,6 +117,7 @@ fun ContactFilterSettings(
         prefs.excludedContactNames = newExcluded
         val shown = ContactsCache.applyFilter(context)
         if (shown >= 0) shownCount = shown
+        totalCount = ContactsCache.totalCount
         onChanged()
     }
 

@@ -184,7 +184,7 @@
 
     <!-- Contact filter: accounts / labels / excluded names -->
     <string name="st_filter_title">אילו אנשי קשר יוצגו</string>
-    <string name="st_filter_sum">רק אנשי קשר נבחרים יזוהו ויוצגו בטלפון וב-Android Auto. המספר ליד כל שורה הוא אנשי קשר עם מספר טלפון.</string>
+    <string name="st_filter_sum">רק אנשי קשר נבחרים יזוהו ויוצגו בטלפון וב-Android Auto. ביטול חשבון או תגית מסתיר את אנשי הקשר שלהם גם אם הם מופיעים בחשבון נוסף. המספר ליד כל שורה הוא אנשי קשר עם מספר טלפון.</string>
     <string name="st_filter_shown">מוצגים %1$d מתוך %2$d אנשי קשר</string>
     <string name="st_filter_select_all">בחר הכול</string>
     <string name="st_filter_clear">בטל בחירה</string>

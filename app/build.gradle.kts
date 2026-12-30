@@ -15,8 +15,8 @@ android {
         applicationId = "com.example.voicedialauto"
         minSdk = 26
         targetSdk = 36
-        versionCode = 43
-        versionName = "0.28-v18"
+        versionCode = 44
+        versionName = "0.29-v18"
 
         // Car app category, injected into the manifest.
         // Default POI: Android Auto shows it for Play-registered installs (see Settings ->

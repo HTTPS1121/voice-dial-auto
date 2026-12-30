@@ -9,9 +9,11 @@ package com.example.voicedialauto.contacts
  *  - Selection is stored as the set of *deselected* leaves. Empty (the default) means
  *    everything is shown, exactly like before this feature existed. A new account/label
  *    that appears later is therefore shown until the user deselects it.
- *  - A contact is visible when at least one of its leaves is selected (a contact copied
- *    across accounts/labels stays visible while any copy is selected), unless its name
- *    is on the user's exclusion list — exclusions always win.
+ *  - Explicit deselect hides: a contact is visible only when NONE of its leaves is
+ *    deselected. A contact copied across accounts/labels (Google + WhatsApp/Telegram/Me
+ *    copies are merged by dedupe, unioning their leaves) is hidden as soon as the user
+ *    deselects any label/account it belongs to — that is what the user expects when
+ *    unticking a label ("לא אמור להופיע", 0.28 bug report). Exclusions also always win.
  *  - A contact whose sources are unknown (empty leaf set, e.g. a partial load) fails
  *    open and stays visible, so a loading glitch can never hide the whole address book.
  */
@@ -129,7 +131,7 @@ object ContactFilter {
     ): Boolean {
         if (isExcluded(displayName, aliases, excludedNormalized)) return false
         if (leafKeys.isEmpty()) return true // unknown sources: fail open
-        return leafKeys.any { it !in deselected }
+        return leafKeys.none { it in deselected }
     }
 
     fun filter(
@@ -143,6 +145,14 @@ object ContactFilter {
             isVisible(it.sourceLeafKeys, it.displayName, it.aliases, deselected, excluded)
         }
     }
+
+    /**
+     * Distinct contacts in a dial-entry list. Entries are per-number (a contact with two
+     * selected numbers has two entries), so entry count is NOT a contact count — the
+     * "מוצגים X מתוך Y" line must use this, matching the per-account/label counts.
+     */
+    fun distinctContactCount(entries: List<ContactEntry>): Int =
+        entries.mapTo(HashSet()) { it.contactId }.size
 
     /**
      * Adds a name to the exclusion list. Returns the new list, or null when the name is

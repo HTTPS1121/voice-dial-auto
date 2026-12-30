@@ -66,9 +66,10 @@ object ContactsCache {
     @Volatile private var observing = false
     const val MAX_AGE_MS = 10 * 60_000L
 
-    val count: Int get() = snapshot?.size ?: 0
-    /** Dialable contacts before the settings filter. */
-    val totalCount: Int get() = rawSnapshot?.size ?: 0
+    /** Distinct contacts shown (entries are per-number; see ContactFilter.distinctContactCount). */
+    val count: Int get() = snapshot?.let { ContactFilter.distinctContactCount(it) } ?: 0
+    /** Distinct dialable contacts before the settings filter. */
+    val totalCount: Int get() = rawSnapshot?.let { ContactFilter.distinctContactCount(it) } ?: 0
     /** True when contacts exist but the filter hides all of them. */
     val filterEmptied: Boolean get() = snapshot.isNullOrEmpty() && !rawSnapshot.isNullOrEmpty()
 
@@ -176,7 +177,14 @@ object ContactsCache {
                 if (loaded.entries.isNotEmpty() || snapshot.isNullOrEmpty()) {
                     rawSnapshot = loaded.entries
                     accounts = loaded.accounts
-                    snapshot = list
+                    // Re-filter with the CURRENT prefs: the user may have changed the
+                    // selection while this load was in flight, and applyFilter() then
+                    // filtered the old raw list — serving `list` here would silently
+                    // undo that change until the next refresh.
+                    val prefs = Prefs(app)
+                    snapshot = ContactFilter.filter(
+                        loaded.entries, prefs.deselectedContactSources, prefs.excludedContactNames,
+                    )
                 }
                 lastSyncElapsedMs = SystemClock.elapsedRealtime()
                 loading = false
@@ -196,7 +204,8 @@ object ContactsCache {
     /**
      * Re-applies the settings filter to the in-memory raw load. Called right after the user
      * changes the selection/exclusions so phone + car matching update immediately.
-     * Returns the filtered count, or -1 when nothing is loaded yet (next load will filter).
+     * Returns the shown distinct-contact count, or -1 when nothing is loaded yet
+     * (the next load filters with the current prefs).
      */
     fun applyFilter(context: Context): Int {
         val raw = rawSnapshot ?: return -1
@@ -206,8 +215,8 @@ object ContactsCache {
         )
         synchronized(waiters) { snapshot = filtered }
         if (filtered.isNotEmpty()) io.execute { runCatching { ContactIndex.of(filtered) } }
-        Log.i(TAG, "filter applied: ${filtered.size}/${raw.size} shown")
-        return filtered.size
+        Log.i(TAG, "filter applied: ${filtered.size}/${raw.size} entries shown")
+        return ContactFilter.distinctContactCount(filtered)
     }
 
     internal fun resetForTests() {

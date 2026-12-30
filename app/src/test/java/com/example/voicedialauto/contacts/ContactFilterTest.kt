@@ -58,12 +58,30 @@ class ContactFilterTest {
     }
 
     @Test
-    fun contactInTwoAccountsStaysVisibleWhileOneIsSelected() {
+    fun deselectedLabelHidesContactEvenIfAlsoElsewhere() {
+        // Bug report 0.28: deselecting a label still showed its contacts in recognition
+        // because a copy in another account/label kept them visible. Explicit deselect hides.
         val entries = listOf(entry("דנה", familyKey, localUngrouped))
-        assertEquals(1, ContactFilter.filter(entries, setOf(familyKey), emptyList()).size)
+        assertEquals(0, ContactFilter.filter(entries, setOf(familyKey), emptyList()).size)
+        assertEquals(0, ContactFilter.filter(entries, setOf(localUngrouped), emptyList()).size)
+        assertEquals(1, ContactFilter.filter(entries, setOf(workKey), emptyList()).size)
+    }
+
+    @Test
+    fun shownCountCountsDistinctContactsNotNumbers() {
+        // Bug report 0.28: "מוצגים X מתוך Y" counted dial entries (numbers), so a contact
+        // with two numbers counted twice and the numbers never matched the label counts.
+        val entries = listOf(
+            ContactEntry(1, "דנה", "0501111111", "", emptyList(), setOf(familyKey)),
+            ContactEntry(1, "דנה", "0502222222", "", emptyList(), setOf(familyKey)),
+            ContactEntry(2, "יוסי", "0503333333", "", emptyList(), setOf(workKey)),
+        )
+        assertEquals(2, ContactFilter.distinctContactCount(entries))
         assertEquals(
-            0,
-            ContactFilter.filter(entries, setOf(familyKey, localUngrouped), emptyList()).size,
+            1,
+            ContactFilter.distinctContactCount(
+                ContactFilter.filter(entries, setOf(familyKey), emptyList()),
+            ),
         )
     }
 
