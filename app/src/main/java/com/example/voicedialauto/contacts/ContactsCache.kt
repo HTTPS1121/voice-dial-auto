@@ -31,11 +31,13 @@ import java.util.concurrent.atomic.AtomicInteger
  *  - refresh() while a load is running just waits for it (no restart);
  *  - the match index ([ContactIndex]) is built on the loader thread right after each load.
  *
- * Contact filter: [snapshot] is what matching/UI see — the raw load filtered by the
- * account/label selection + excluded names from Settings ([ContactFilter]). The unfiltered
- * load is kept in [rawSnapshot] so a settings change re-filters in memory via [applyFilter]
- * without another ContactsContract scan. An empty filtered list with a non-empty raw list is
- * a real answer ("nothing selected"), not a loading race, and is served as-is.
+ * Contact model/filter (SPEC §6a): the load produces a [ContactCatalog] (people, real
+ * accounts, shadow-only count). What matching/UI see is [ContactVisibility.snapshot] of
+ * that catalog under the current Settings selection — the one visibility function, so
+ * counts and recognition can never disagree. The catalog is kept in memory so a settings
+ * change re-filters via [applyFilter] without another ContactsContract scan. An empty
+ * filtered list with a non-empty catalog is a real answer ("nothing selected"), not a
+ * loading race, and is served as-is.
  */
 object ContactsCache {
     private const val TAG = "ContactsCache"
@@ -43,15 +45,14 @@ object ContactsCache {
     private val main = Handler(Looper.getMainLooper())
     private val generation = AtomicInteger(0)
 
-    /** Filtered contacts — the only list matching and the UI ever see. */
+    /** Dial entries for visible people — the only list matching and the UI ever see. */
     @Volatile var snapshot: List<ContactEntry>? = null
         private set
-    /** Unfiltered load, kept so settings changes re-filter without rescanning. */
-    @Volatile var rawSnapshot: List<ContactEntry>? = null
+    /** Last loaded catalog (unfiltered people), kept for in-memory re-filtering. */
+    @Volatile var catalog: ContactCatalog? = null
         private set
-    /** Account/label tree from the last load, for the settings filter UI. */
-    @Volatile var accounts: List<AccountSource> = emptyList()
-        private set
+    /** Visibility snapshot behind [snapshot]: counts + account tree for Settings. */
+    @Volatile private var visibility: ContactVisibility.Snapshot? = null
     /** elapsedRealtime of the last finished load, or 0 if never. */
     @Volatile var lastSyncElapsedMs: Long = 0L
         private set
@@ -66,12 +67,16 @@ object ContactsCache {
     @Volatile private var observing = false
     const val MAX_AGE_MS = 10 * 60_000L
 
-    /** Distinct contacts shown (entries are per-number; see ContactFilter.distinctContactCount). */
-    val count: Int get() = snapshot?.let { ContactFilter.distinctContactCount(it) } ?: 0
-    /** Distinct dialable contacts before the settings filter. */
-    val totalCount: Int get() = rawSnapshot?.let { ContactFilter.distinctContactCount(it) } ?: 0
-    /** True when contacts exist but the filter hides all of them. */
-    val filterEmptied: Boolean get() = snapshot.isNullOrEmpty() && !rawSnapshot.isNullOrEmpty()
+    /** Visible people — exactly who recognition sees. */
+    val count: Int get() = visibility?.shownCount ?: 0
+    /** All people in the catalog, before the Settings filter. */
+    val totalCount: Int get() = visibility?.totalCount ?: 0
+    /** Real-account tree with counts for the current selection (Settings UI). */
+    val accounts: List<AccountSource> get() = visibility?.accounts ?: emptyList()
+    /** People who exist only in shadow accounts (always shown; Settings info line). */
+    val shadowOnlyCount: Int get() = visibility?.shadowOnlyCount ?: 0
+    /** True when people exist but the filter hides all of them. */
+    val filterEmptied: Boolean get() = snapshot.isNullOrEmpty() && totalCount > 0
 
     /** Reload only when needed (empty / stale / changed). Cheap to call on every listening start. */
     fun ensureFresh(context: Context) {
@@ -79,7 +84,7 @@ object ContactsCache {
         observe(app)
         val s = snapshot
         val age = SystemClock.elapsedRealtime() - lastSyncElapsedMs
-        val emptyButLoaded = s.isNullOrEmpty() && !rawSnapshot.isNullOrEmpty()
+        val emptyButLoaded = s.isNullOrEmpty() && totalCount > 0
         if ((s.isNullOrEmpty() && !emptyButLoaded) || dirty || lastSyncElapsedMs == 0L || age > MAX_AGE_MS) refresh(app)
     }
 
@@ -126,7 +131,7 @@ object ContactsCache {
             when {
                 s != null && s.isNotEmpty() -> s
                 // Filter hides everything: that is the user's selection, not a race.
-                s != null && !rawSnapshot.isNullOrEmpty() -> s
+                s != null && totalCount > 0 -> s
                 else -> null
             }
         }
@@ -141,28 +146,20 @@ object ContactsCache {
         io.execute {
             dirty = false
             val t0 = SystemClock.elapsedRealtime()
-            val loaded = runCatching { ContactsRepository(app).loadAll() }
+            val loaded = runCatching { ContactsRepository(app).loadCatalog() }
                 .onFailure { Log.e(TAG, "load failed", it) }
-                .getOrDefault(ContactsRepository.Loaded(emptyList(), emptyList()))
+                .getOrDefault(ContactCatalog.EMPTY)
             val tLoad = SystemClock.elapsedRealtime()
-            val prefs = Prefs(app)
-            val list = ContactFilter.filter(
-                loaded.entries, prefs.deselectedContactSources, prefs.excludedContactNames,
-            )
             // Prewarm the matcher index here, off the main thread (cached by list identity).
-            if (list.isNotEmpty()) runCatching { ContactIndex.of(list) }
+            val entries = ContactVisibility.snapshot(loaded, Prefs(app).contactFilterSettings).entries
+            if (entries.isNotEmpty()) runCatching { ContactIndex.of(entries) }
             lastLoadMs = SystemClock.elapsedRealtime() - t0
-            Log.i(TAG, "load gen=$gen size=${list.size}/${loaded.entries.size} accounts=${loaded.accounts.size} query=${tLoad - t0}ms index=${ContactIndex.lastBuildMs}ms")
-            main.post { onLoadFinished(app, gen, loaded, list) }
+            Log.i(TAG, "load gen=$gen people=${loaded.persons.size} entries=${entries.size} accounts=${loaded.accounts.size} shadowOnly=${loaded.shadowOnlyCount} query=${tLoad - t0}ms index=${ContactIndex.lastBuildMs}ms")
+            main.post { onLoadFinished(app, gen, loaded) }
         }
     }
 
-    private fun onLoadFinished(
-        app: Context,
-        gen: Int,
-        loaded: ContactsRepository.Loaded,
-        list: List<ContactEntry>,
-    ) {
+    private fun onLoadFinished(app: Context, gen: Int, loaded: ContactCatalog) {
         var restartApp: Context? = null
         var restartGen = 0
         var pending: List<(List<ContactEntry>) -> Unit> = emptyList()
@@ -172,19 +169,15 @@ object ContactsCache {
                 restartGen = generation.get()
                 loading = true
             } else {
-                // Empty results never wipe a good list — unless the filter emptied it,
-                // which is a deliberate selection over a non-empty raw load.
-                if (loaded.entries.isNotEmpty() || snapshot.isNullOrEmpty()) {
-                    rawSnapshot = loaded.entries
-                    accounts = loaded.accounts
-                    // Re-filter with the CURRENT prefs: the user may have changed the
+                // Empty results never wipe a good catalog — unless the filter emptied
+                // it, which is a deliberate selection over a non-empty catalog.
+                if (loaded.persons.isNotEmpty() || catalog?.persons.isNullOrEmpty()) {
+                    catalog = loaded
+                    // Filter with the CURRENT prefs: the user may have changed the
                     // selection while this load was in flight, and applyFilter() then
-                    // filtered the old raw list — serving `list` here would silently
-                    // undo that change until the next refresh.
-                    val prefs = Prefs(app)
-                    snapshot = ContactFilter.filter(
-                        loaded.entries, prefs.deselectedContactSources, prefs.excludedContactNames,
-                    )
+                    // filtered the old catalog — serving a stale snapshot here would
+                    // silently undo that change until the next refresh.
+                    publish(loaded, Prefs(app).contactFilterSettings)
                 }
                 lastSyncElapsedMs = SystemClock.elapsedRealtime()
                 loading = false
@@ -197,33 +190,43 @@ object ContactsCache {
             return
         }
         val ready = snapshot.orEmpty()
-        Log.i(TAG, "serving ${pending.size} waiter(s) with ${ready.size} contacts")
+        Log.i(TAG, "serving ${pending.size} waiter(s) with ${ready.size} entries, $count people")
         pending.forEach { it(ready) }
     }
 
+    /** Publishes catalog + settings as the current snapshot. Caller holds the lock. */
+    private fun publish(loaded: ContactCatalog, settings: FilterSettings) {
+        val snap = ContactVisibility.snapshot(loaded, settings)
+        visibility = snap
+        snapshot = snap.entries
+    }
+
     /**
-     * Re-applies the settings filter to the in-memory raw load. Called right after the user
-     * changes the selection/exclusions so phone + car matching update immediately.
-     * Returns the shown distinct-contact count, or -1 when nothing is loaded yet
+     * Re-applies the settings filter to the in-memory catalog. Called right after the
+     * user changes the selection/exclusions/mobile-only so phone + car matching update
+     * immediately. Returns the shown people count, or -1 when nothing is loaded yet
      * (the next load filters with the current prefs).
      */
     fun applyFilter(context: Context): Int {
-        val raw = rawSnapshot ?: return -1
-        val prefs = Prefs(context.applicationContext)
-        val filtered = ContactFilter.filter(
-            raw, prefs.deselectedContactSources, prefs.excludedContactNames,
-        )
-        synchronized(waiters) { snapshot = filtered }
-        if (filtered.isNotEmpty()) io.execute { runCatching { ContactIndex.of(filtered) } }
-        Log.i(TAG, "filter applied: ${filtered.size}/${raw.size} entries shown")
-        return ContactFilter.distinctContactCount(filtered)
+        val loaded = catalog ?: return -1
+        val settings = Prefs(context.applicationContext).contactFilterSettings
+        val shown: Int
+        val entries: List<ContactEntry>
+        synchronized(waiters) {
+            publish(loaded, settings)
+            shown = count
+            entries = snapshot.orEmpty()
+        }
+        if (entries.isNotEmpty()) io.execute { runCatching { ContactIndex.of(entries) } }
+        Log.i(TAG, "filter applied: $shown/$totalCount people shown, ${entries.size} entries")
+        return shown
     }
 
     internal fun resetForTests() {
         synchronized(waiters) {
             snapshot = null
-            rawSnapshot = null
-            accounts = emptyList()
+            catalog = null
+            visibility = null
             loading = false
             generation.set(0)
             waiters.clear()
@@ -235,7 +238,25 @@ object ContactsCache {
     internal fun seedForTests(list: List<ContactEntry>) {
         synchronized(waiters) {
             snapshot = list
-            rawSnapshot = list
+            val persons = list.groupBy { it.personId }.map { (personId, entries) ->
+                Person(
+                    id = personId,
+                    contactId = entries.first().contactId,
+                    displayName = entries.first().displayName,
+                    aliases = entries.first().aliases,
+                    numbers = entries.map {
+                        ContactNumber(it.number, it.isMobile, label = it.numberLabel)
+                    },
+                )
+            }
+            catalog = ContactCatalog(persons, emptyList(), 0)
+            visibility = ContactVisibility.Snapshot(
+                entries = list,
+                shownCount = persons.size,
+                totalCount = persons.size,
+                accounts = emptyList(),
+                shadowOnlyCount = 0,
+            )
             loading = false
             lastSyncElapsedMs = SystemClock.elapsedRealtime()
         }

@@ -1,31 +1,54 @@
 package com.example.voicedialauto.scenario
 
+import com.example.voicedialauto.contacts.ContactCatalogBuilder
 import com.example.voicedialauto.contacts.ContactDedupe
-import com.example.voicedialauto.contacts.ContactEntry
 import com.example.voicedialauto.contacts.ContactMatcher
+import com.example.voicedialauto.contacts.ContactVisibility
+import com.example.voicedialauto.contacts.FilterSettings
+import com.example.voicedialauto.contacts.MobileNumbers
+import com.example.voicedialauto.contacts.RawCopy
+import com.example.voicedialauto.contacts.RawPhone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
  * v16: the exact contact set used in the head-unit (DHU) test run, and the three scenarios
- * from that run, checked on the pure matching layer.
+ * from that run, checked on the pure matching layer. Since 0.30 the set is built through
+ * the contact model: the Me/WhatsApp shadow copies are ignored, leaving 4 people.
  */
 class HeadUnitScenarioTest {
-    private val raw = listOf(
-        ContactEntry(1, "משה כהן", "050-1111111"),
-        ContactEntry(2, "משה כהן Me", "050-1111111"),
-        ContactEntry(3, "meapi - משה כהן", "+972501111111"),
-        ContactEntry(4, "משה כהן", "052-2222222"),
-        ContactEntry(5, "משה אריה כהן", "053-3333333"),
-        ContactEntry(6, "חני כהן", "054-4444444"),
+    private val copies = listOf(
+        RawCopy(1, 1, "me@gmail.com", "com.google"),
+        RawCopy(2, 2, "me", "com.nfo.me.android"),
+        RawCopy(3, 3, "0501111111", "com.whatsapp"),
+        RawCopy(4, 4, "me@gmail.com", "com.google"),
+        RawCopy(5, 5, "me@gmail.com", "com.google"),
+        RawCopy(6, 6, "me@gmail.com", "com.google"),
     )
-    private val list = ContactDedupe.dedupe(raw)
+    private fun phone(id: Long, name: String, number: String) =
+        RawPhone(id, id, name, number, MobileNumbers.TYPE_MOBILE)
+    private val catalog = ContactCatalogBuilder.build(
+        listOf(
+            phone(1, "משה כהן", "050-1111111"),
+            phone(2, "משה כהן Me", "050-1111111"),
+            phone(3, "meapi - משה כהן", "+972501111111"),
+            phone(4, "משה כהן", "052-2222222"),
+            phone(5, "משה אריה כהן", "053-3333333"),
+            phone(6, "חני כהן", "054-4444444"),
+        ),
+        copies, emptyMap(), emptyMap(),
+    )
+    private val list = ContactVisibility.snapshot(catalog, FilterSettings()).entries
     private val m = ContactMatcher()
 
     @Test fun duplicatesCollapseToOneRowPerNumber() {
+        assertEquals(4, catalog.persons.size)
         assertEquals(4, list.size)
-        assertEquals(listOf("משה כהן", "משה כהן", "משה אריה כהן", "חני כהן"), list.map { it.displayName })
+        assertEquals(
+            listOf("חני כהן", "משה אריה כהן", "משה כהן", "משה כהן"),
+            list.map { it.displayName }.sorted(),
+        )
         assertTrue(list.none { it.displayName.contains("Me") || it.displayName.contains("meapi") })
     }
 

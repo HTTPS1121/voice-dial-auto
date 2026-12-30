@@ -13,29 +13,50 @@ import android.provider.ContactsContract.RawContacts
 import androidx.core.content.ContextCompat
 
 /**
- * Reads every contact that has a phone number from ContactsContract. Which numbers become dial
- * targets is decided by [NumberSelector] (default number > single mobile > every distinct number).
- * Also loads nickname / phonetic / given / family as match aliases (not shown in the UI), and the
- * account/label sources used by the settings filter (see [ContactFilter]).
- * Recent calls / favorites are intentionally NOT used.
+ * Fetches contact rows from ContactsContract and hands them to [ContactCatalogBuilder],
+ * which owns the model (identity, real vs shadow accounts, sources, numbers — SPEC §6a).
+ * This class makes no filtering decisions. Recent calls / favorites are not used.
  */
 class ContactsRepository(private val context: Context) {
-
-    /** Dialable entries (unfiltered) plus the account/label tree for the settings UI. */
-    data class Loaded(val entries: List<ContactEntry>, val accounts: List<AccountSource>)
 
     fun hasPermission(): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) ==
             PackageManager.PERMISSION_GRANTED
 
     /** Blocking; call off the main thread. Always uses the app context (safe from CarContext). */
-    fun loadDialableContacts(): List<ContactEntry> = loadAll().entries
-
-    /** Blocking; call off the main thread. */
-    fun loadAll(): Loaded {
-        if (!hasPermission()) return Loaded(emptyList(), emptyList())
+    fun loadCatalog(): ContactCatalog {
+        if (!hasPermission()) return ContactCatalog.EMPTY
         val app = context.applicationContext
-        val projection = arrayOf(
+        val phones = loadPhones(app)
+        if (phones.isEmpty()) return ContactCatalog.EMPTY
+        val contactIds = phones.map { it.contactId }.toSet()
+
+        val aliases = runCatching { loadAliases(app, contactIds) }
+            .onFailure { android.util.Log.w(TAG, "aliases failed", it) }
+            .getOrDefault(emptyMap())
+        // Copies/groups are best-effort: if they fail, people carry no sources and
+        // fail open (everything shown), which is the pre-filter behavior.
+        val copies = runCatching { loadCopies(app, contactIds) }
+            .onFailure { android.util.Log.w(TAG, "copies failed", it) }
+            .getOrDefault(emptyList())
+        val groupTitles = runCatching { loadGroupTitles(app) }
+            .onFailure { android.util.Log.w(TAG, "groups failed", it) }
+            .getOrDefault(emptyMap())
+
+        return ContactCatalogBuilder.build(phones, copies, groupTitles, aliases)
+    }
+
+    private fun loadPhones(app: Context): List<RawPhone> {
+        // RAW_CONTACT_ID attributes each number to its account copy, so shadow copies
+        // can be ignored exactly. If a provider rejects the column, retry without it
+        // (attribution then falls back to the aggregated contactId).
+        return runCatching { queryPhones(app, withRawId = true) }
+            .onFailure { android.util.Log.w(TAG, "phones with raw id failed, retrying", it) }
+            .getOrElse { queryPhones(app, withRawId = false) }
+    }
+
+    private fun queryPhones(app: Context, withRawId: Boolean): List<RawPhone> {
+        val projection = mutableListOf(
             Phone.CONTACT_ID,
             Phone.DISPLAY_NAME_PRIMARY,
             Phone.NUMBER,
@@ -43,66 +64,43 @@ class ContactsRepository(private val context: Context) {
             Phone.LABEL,
             Phone.IS_SUPER_PRIMARY,
         )
-        data class Row(val id: Long, val name: String, val number: String, val type: Int, val label: String?, val superPrimary: Boolean)
-
-        val rows = ArrayList<Row>()
-        app.contentResolver.query(Phone.CONTENT_URI, projection, null, null, null)?.use { c ->
+        if (withRawId) projection += Data.RAW_CONTACT_ID
+        val rows = ArrayList<RawPhone>()
+        app.contentResolver.query(Phone.CONTENT_URI, projection.toTypedArray(), null, null, null)?.use { c ->
             val iId = c.getColumnIndexOrThrow(Phone.CONTACT_ID)
             val iName = c.getColumnIndexOrThrow(Phone.DISPLAY_NAME_PRIMARY)
             val iNum = c.getColumnIndexOrThrow(Phone.NUMBER)
             val iType = c.getColumnIndexOrThrow(Phone.TYPE)
             val iLabel = c.getColumnIndexOrThrow(Phone.LABEL)
             val iSp = c.getColumnIndexOrThrow(Phone.IS_SUPER_PRIMARY)
+            val iRaw = if (withRawId) c.getColumnIndex(Data.RAW_CONTACT_ID) else -1
             while (c.moveToNext()) {
                 val name = c.getString(iName) ?: continue
                 val number = c.getString(iNum) ?: continue
                 if (number.isBlank()) continue
-                rows += Row(c.getLong(iId), name, number, c.getInt(iType), c.getString(iLabel), c.getInt(iSp) != 0)
+                val type = if (c.isNull(iType)) null else c.getInt(iType)
+                val customLabel = c.getString(iLabel)
+                rows += RawPhone(
+                    contactId = c.getLong(iId),
+                    rawId = if (iRaw >= 0 && !c.isNull(iRaw)) c.getLong(iRaw) else null,
+                    name = name,
+                    number = number,
+                    type = type,
+                    typeLabel = Phone.getTypeLabel(
+                        app.resources, type ?: Phone.TYPE_OTHER, customLabel,
+                    ).toString(),
+                    customLabel = customLabel,
+                    isSuperPrimary = c.getInt(iSp) != 0,
+                )
             }
         }
-        if (rows.isEmpty()) return Loaded(emptyList(), emptyList())
-
-        val contactIds = rows.map { it.id }.toSet()
-        val aliasesById = runCatching { loadAliases(app, contactIds) }
-            .onFailure { android.util.Log.w("ContactsRepository", "aliases failed", it) }
-            .getOrDefault(emptyMap())
-        // Sources are best-effort: if they fail, entries carry no leaves and fail open
-        // (everything shown), which is the pre-filter behavior.
-        val sources = runCatching { loadSources(app, contactIds) }
-            .onFailure { android.util.Log.w("ContactsRepository", "sources failed", it) }
-            .getOrDefault(Sources(emptyMap(), emptyList()))
-
-        // v15: account copies ("… Me", "meapi - …") collapse to one clean entry per number.
-        val entries = ContactDedupe.dedupe(rows.groupBy { it.id }.flatMap { (id, list) ->
-            val byNumber = list.associateBy { it.number }
-            val aliases = aliasesById[id].orEmpty()
-            val leaves = sources.leavesByContactId[id].orEmpty()
-            NumberSelector.select(list.map { PhoneRow(it.number, it.type == Phone.TYPE_MOBILE, it.superPrimary) })
-                .map { sel ->
-                    val r = byNumber.getValue(sel.number)
-                    val label = Phone.getTypeLabel(app.resources, r.type, r.label).toString()
-                    ContactEntry(r.id, r.name, r.number, label, aliases, leaves)
-                }
-        })
-        return Loaded(entries, sources.accounts)
+        return rows
     }
 
-    private data class Sources(
-        val leavesByContactId: Map<Long, Set<String>>,
-        val accounts: List<AccountSource>,
-    )
-
-    private data class RawInfo(val contactId: Long, val accountName: String?, val accountType: String?)
-    private data class GroupInfo(val id: Long, val title: String)
-
-    /**
-     * Account/label membership for the dialable contacts:
-     * RawContacts gives each contact copy its account (null name+type = local on device);
-     * Groups + GroupMembership give the labels. A copy with no label in its account falls
-     * under that account's "ungrouped" leaf. Counts are distinct dialable contacts.
-     */
-    private fun loadSources(app: Context, contactIds: Set<Long>): Sources {
-        val rawById = HashMap<Long, RawInfo>()
+    /** RawContact copies (account per copy) with their group memberships. */
+    private fun loadCopies(app: Context, contactIds: Set<Long>): List<RawCopy> {
+        data class CopyRow(val rawId: Long, val contactId: Long, val name: String?, val type: String?)
+        val rows = ArrayList<CopyRow>()
         app.contentResolver.query(
             RawContacts.CONTENT_URI,
             arrayOf(
@@ -120,16 +118,37 @@ class ContactsRepository(private val context: Context) {
                 if (iDeleted >= 0 && c.getInt(iDeleted) != 0) continue
                 val contactId = c.getLong(iContact)
                 if (contactId !in contactIds) continue
-                rawById[c.getLong(iRaw)] = RawInfo(
-                    contactId,
+                rows += CopyRow(
+                    c.getLong(iRaw), contactId,
                     if (iName >= 0) c.getString(iName) else null,
                     if (iType >= 0) c.getString(iType) else null,
                 )
             }
         }
-        if (rawById.isEmpty()) return Sources(emptyMap(), emptyList())
+        if (rows.isEmpty()) return emptyList()
 
-        val groupsById = HashMap<Long, GroupInfo>()
+        val rawIds = rows.map { it.rawId }.toSet()
+        val groupsByRaw = HashMap<Long, MutableSet<Long>>()
+        app.contentResolver.query(
+            Data.CONTENT_URI,
+            arrayOf(Data.RAW_CONTACT_ID, GroupMembership.GROUP_ROW_ID),
+            "${Data.MIMETYPE}=?",
+            arrayOf(GroupMembership.CONTENT_ITEM_TYPE),
+            null,
+        )?.use { c ->
+            val iRaw = c.getColumnIndexOrThrow(Data.RAW_CONTACT_ID)
+            val iGroup = c.getColumnIndexOrThrow(GroupMembership.GROUP_ROW_ID)
+            while (c.moveToNext()) {
+                val rawId = c.getLong(iRaw)
+                if (rawId !in rawIds) continue
+                groupsByRaw.getOrPut(rawId) { HashSet() } += c.getLong(iGroup)
+            }
+        }
+        return rows.map { RawCopy(it.rawId, it.contactId, it.name, it.type, groupsByRaw[it.rawId].orEmpty()) }
+    }
+
+    private fun loadGroupTitles(app: Context): Map<Long, String> {
+        val titles = HashMap<Long, String>()
         app.contentResolver.query(
             Groups.CONTENT_URI,
             arrayOf(Groups._ID, Groups.TITLE, Groups.SYSTEM_ID, Groups.DELETED),
@@ -146,88 +165,10 @@ class ContactsRepository(private val context: Context) {
                     ?: (if (iSystem >= 0) c.getString(iSystem) else null)?.trim()
                         ?.takeIf { it.isNotEmpty() }
                     ?: continue
-                val id = c.getLong(iId)
-                groupsById[id] = GroupInfo(id, title)
+                titles[c.getLong(iId)] = title
             }
         }
-
-        // rawId -> groupIds
-        val groupsByRaw = HashMap<Long, MutableSet<Long>>()
-        app.contentResolver.query(
-            Data.CONTENT_URI,
-            arrayOf(Data.RAW_CONTACT_ID, GroupMembership.GROUP_ROW_ID),
-            "${Data.MIMETYPE}=?",
-            arrayOf(GroupMembership.CONTENT_ITEM_TYPE),
-            null,
-        )?.use { c ->
-            val iRaw = c.getColumnIndexOrThrow(Data.RAW_CONTACT_ID)
-            val iGroup = c.getColumnIndexOrThrow(GroupMembership.GROUP_ROW_ID)
-            while (c.moveToNext()) {
-                val rawId = c.getLong(iRaw)
-                if (rawId !in rawById) continue
-                val groupId = c.getLong(iGroup)
-                if (groupId !in groupsById) continue
-                groupsByRaw.getOrPut(rawId) { HashSet() } += groupId
-            }
-        }
-
-        val leavesByContact = HashMap<Long, MutableSet<String>>()
-        val accountMeta = LinkedHashMap<String, Pair<String?, String?>>()
-        val accountContacts = HashMap<String, MutableSet<Long>>()
-        val labelTitle = HashMap<String, String>()
-        val labelContacts = HashMap<String, MutableSet<Long>>()
-        val labelAccount = HashMap<String, String>()
-
-        for ((rawId, raw) in rawById) {
-            val accountKey = ContactFilter.accountKey(raw.accountName, raw.accountType)
-            accountMeta.putIfAbsent(accountKey, raw.accountName to raw.accountType)
-            accountContacts.getOrPut(accountKey) { HashSet() } += raw.contactId
-            val groupIds = groupsByRaw[rawId].orEmpty()
-            val leaves = leavesByContact.getOrPut(raw.contactId) { HashSet() }
-            if (groupIds.isEmpty()) {
-                val key = ContactFilter.ungroupedKey(accountKey)
-                leaves += key
-                labelTitle.putIfAbsent(key, UNGROUPED_TITLE)
-                labelAccount.putIfAbsent(key, accountKey)
-                labelContacts.getOrPut(key) { HashSet() } += raw.contactId
-            } else {
-                for (groupId in groupIds) {
-                    val group = groupsById.getValue(groupId)
-                    // The label belongs to the account of the raw copy carrying it.
-                    val key = ContactFilter.labelKey(accountKey, groupId)
-                    leaves += key
-                    labelTitle.putIfAbsent(key, group.title)
-                    labelAccount.putIfAbsent(key, accountKey)
-                    labelContacts.getOrPut(key) { HashSet() } += raw.contactId
-                }
-            }
-        }
-
-        val accounts = accountMeta.entries.map { (accountKey, meta) ->
-            val (name, type) = meta
-            val labels = labelContacts.entries
-                .filter { labelAccount[it.key] == accountKey && it.value.isNotEmpty() }
-                .map { (key, contacts) ->
-                    LabelSource(
-                        key = key,
-                        title = labelTitle[key] ?: UNGROUPED_TITLE,
-                        contactCount = contacts.size,
-                        isUngrouped = key.endsWith(ContactFilter.UNGROUPED_MARKER),
-                    )
-                }
-                .sortedWith(compareBy<LabelSource> { it.isUngrouped }.thenBy { it.title })
-            AccountSource(
-                key = accountKey,
-                title = ContactFilter.accountTitle(name, type),
-                typeLabel = ContactFilter.typeLabel(name, type),
-                isLocal = ContactFilter.isLocalAccount(name, type),
-                contactCount = accountContacts[accountKey]?.size ?: 0,
-                labels = labels,
-            )
-        }.filter { it.contactCount > 0 }
-            .sortedWith(compareBy<AccountSource> { it.isLocal }.thenBy { it.title })
-
-        return Sources(leavesByContact, accounts)
+        return titles
     }
 
     /** Nicknames, phonetic names, given/family — keyed by contact id. */
@@ -279,6 +220,6 @@ class ContactsRepository(private val context: Context) {
     }
 
     companion object {
-        const val UNGROUPED_TITLE = "ללא תגית"
+        private const val TAG = "ContactsRepository"
     }
 }

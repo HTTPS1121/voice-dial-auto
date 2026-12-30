@@ -1,6 +1,9 @@
 package com.example.voicedialauto.util
 
 import android.content.Context
+import com.example.voicedialauto.contacts.AccountKinds
+import com.example.voicedialauto.contacts.ContactFilter
+import com.example.voicedialauto.contacts.FilterSettings
 import com.example.voicedialauto.flow.DEFAULT_CHOICE_WINDOW_MS
 import com.example.voicedialauto.flow.DEFAULT_COUNTDOWN_MS
 import com.example.voicedialauto.flow.DEFAULT_NAME_WINDOW_MS
@@ -55,6 +58,18 @@ class Prefs(context: Context) : LanguageSource, TimingSource {
                 e.putInt(KEY_COUNTDOWN_HALF_S, COUNTDOWN_DEFAULT_HALF_S)
             }
             e.putBoolean(KEY_MIGRATED_NO_ZERO_SINGLE, true)
+        }
+        // 0.30: shadow accounts (WhatsApp/Telegram/Me/…) are no longer filter sources
+        // and are not shown in Settings (SPEC §6a). Deselections stored for them in
+        // 0.26–0.29 are dropped — in 0.29 deselecting WhatsApp hid almost everyone.
+        // Real account/label deselections and exclusions are kept as-is.
+        if (!sp.getBoolean(KEY_MIGRATED_V30, false)) {
+            val deselected = sp.getStringSet(KEY_DESELECTED_SOURCES, emptySet()).orEmpty()
+            val kept = deselected.filter {
+                !AccountKinds.isShadow(ContactFilter.accountTypeOfKey(it))
+            }.toSet()
+            if (kept.size != deselected.size) e.putStringSet(KEY_DESELECTED_SOURCES, kept)
+            e.putBoolean(KEY_MIGRATED_V30, true)
         }
         e.apply()
     }
@@ -155,7 +170,7 @@ class Prefs(context: Context) : LanguageSource, TimingSource {
 
     /**
      * Contact filter (Settings → אנשי קשר): deselected account/label leaves.
-     * Empty = everything shown (the pre-filter default). See ContactFilter.
+     * Empty = everything shown (the pre-filter default). See SPEC §6a.
      */
     var deselectedContactSources: Set<String>
         get() = sp.getStringSet(KEY_DESELECTED_SOURCES, emptySet())?.toSet() ?: emptySet()
@@ -167,8 +182,17 @@ class Prefs(context: Context) : LanguageSource, TimingSource {
             ?.split('\n')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()
         set(v) = sp.edit().putString(KEY_EXCLUDED_NAMES, v.joinToString("\n")).apply()
 
+    /** "רק מספרי נייד": show/match only people with a mobile number. Default off. */
+    var mobileOnlyContacts: Boolean
+        get() = sp.getBoolean(KEY_MOBILE_ONLY, false)
+        set(v) = sp.edit().putBoolean(KEY_MOBILE_ONLY, v).apply()
+
+    /** The whole contact-filter selection, as consumed by ContactVisibility. */
+    val contactFilterSettings: FilterSettings
+        get() = FilterSettings(deselectedContactSources, excludedContactNames, mobileOnlyContacts)
+
     val contactFilterActive: Boolean
-        get() = deselectedContactSources.isNotEmpty() || excludedContactNames.isNotEmpty()
+        get() = contactFilterSettings.isActive
 
     fun resetTimings() {
         sp.edit()
@@ -200,6 +224,8 @@ class Prefs(context: Context) : LanguageSource, TimingSource {
         const val KEY_LIST_COUNTDOWN_HALF_S = "list_countdown_half_s"
         private const val KEY_CONTINUE_WHEN_HIDDEN = "continue_when_hidden"
         private const val KEY_DESELECTED_SOURCES = "deselected_contact_sources"
+        private const val KEY_MOBILE_ONLY = "mobile_only_contacts"
+        private const val KEY_MIGRATED_V30 = "migrated_v30_shadow_sources"
         private const val KEY_EXCLUDED_NAMES = "excluded_contact_names"
         const val LIST_COUNTDOWN_DEFAULT_HALF_S = 0
         val NAME_WINDOW_DEFAULT_S = (DEFAULT_NAME_WINDOW_MS / 1000).toInt()   // 10

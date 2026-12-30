@@ -184,11 +184,15 @@
 
     <!-- Contact filter: accounts / labels / excluded names -->
     <string name="st_filter_title">אילו אנשי קשר יוצגו</string>
-    <string name="st_filter_sum">רק אנשי קשר נבחרים יזוהו ויוצגו בטלפון וב-Android Auto. ביטול חשבון או תגית מסתיר את אנשי הקשר שלהם גם אם הם מופיעים בחשבון נוסף. המספר ליד כל שורה הוא אנשי קשר עם מספר טלפון.</string>
+    <string name="st_filter_sum">רק אנשי קשר נבחרים יזוהו ויוצגו בטלפון וב-Android Auto. ביטול חשבון או תגית מסתיר את כל מי ששייך אליהם, גם אם הוא שייך גם לחשבון או תגית נוספים. המספר ליד כל שורה הוא האנשים במקור שעוברים את שאר ההגדרות.</string>
+    <string name="st_filter_mobile_only">רק מספרי נייד</string>
+    <string name="st_filter_mobile_only_sum">מוצגים ומזוהים רק אנשי קשר שיש להם מספר נייד, והחיוג הולך למספר הנייד.</string>
+    <string name="st_filter_shadow_info">חשבונות של אפליקציות (WhatsApp, Telegram, Me וכדומה) לא מוצגים כאן ולא משפיעים על הסינון.</string>
+    <string name="st_filter_shadow_only">%1$d אנשי קשר קיימים רק באפליקציות כאלה, בלי חשבון רגיל — הם תמיד מוצגים, אלא אם הוחרגו בשם או שאין להם נייד במצב «רק מספרי נייד».</string>
     <string name="st_filter_shown">מוצגים %1$d מתוך %2$d אנשי קשר</string>
     <string name="st_filter_select_all">בחר הכול</string>
     <string name="st_filter_clear">בטל בחירה</string>
-    <string name="st_filter_none_selected">לא נבחר אף איש קשר — הזיהוי לא ימצא שמות. בחר חשבון או תגית, או לחץ «בחר הכול».</string>
+    <string name="st_filter_none_selected">אף איש קשר לא מוצג — הזיהוי לא ימצא שמות. בחר חשבון או תגית, כבה «רק מספרי נייד», או לחץ «בחר הכול».</string>
     <string name="st_filter_loading">טוען חשבונות ותגיות…</string>
     <string name="st_filter_empty">לא נמצאו חשבונות עם אנשי קשר בעלי מספר טלפון.</string>
     <string name="st_filter_no_permission">אין הרשאת אנשי קשר, אז אי אפשר להציג חשבונות ותגיות.</string>

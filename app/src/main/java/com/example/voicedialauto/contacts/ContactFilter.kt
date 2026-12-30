@@ -1,27 +1,20 @@
 package com.example.voicedialauto.contacts
 
 /**
- * Which contacts are shown / matched for voice dialing, by account and label (group).
+ * Settings-side helpers for the contact filter (SPEC §6a): stable source keys, account
+ * titles, checkbox toggling and the exclusion list. The model itself is
+ * [ContactCatalogBuilder]; who is visible is decided only by [ContactVisibility].
  *
- * Pure logic, unit-tested. Semantics (documented in SPEC.md):
- *  - Every dialable contact belongs to one or more "leaves": a label (group) inside an
- *    account, or the account's "ungrouped" leaf when that account copy has no label.
- *  - Selection is stored as the set of *deselected* leaves. Empty (the default) means
- *    everything is shown, exactly like before this feature existed. A new account/label
- *    that appears later is therefore shown until the user deselects it.
- *  - Explicit deselect hides: a contact is visible only when NONE of its leaves is
- *    deselected. A contact copied across accounts/labels (Google + WhatsApp/Telegram/Me
- *    copies are merged by dedupe, unioning their leaves) is hidden as soon as the user
- *    deselects any label/account it belongs to — that is what the user expects when
- *    unticking a label ("לא אמור להופיע", 0.28 bug report). Exclusions also always win.
- *  - A contact whose sources are unknown (empty leaf set, e.g. a partial load) fails
- *    open and stays visible, so a loading glitch can never hide the whole address book.
+ * Selection is stored as the set of *deselected* leaves. Empty (the default) means
+ * everything is shown, exactly like before this feature existed. A new account/label
+ * that appears later is therefore shown until the user deselects it. Shadow accounts
+ * (WhatsApp/Telegram/Me/…) never appear here at all.
  */
 data class LabelSource(
     /** Stable key stored in prefs: account key + group id (or the ungrouped marker). */
     val key: String,
     val title: String,
-    /** Distinct dialable contacts (with a phone number) carrying this label. */
+    /** Distinct people in this label passing the other filter rules (see ContactVisibility). */
     val contactCount: Int,
     val isUngrouped: Boolean = false,
 )
@@ -31,12 +24,12 @@ data class AccountSource(
     val key: String,
     /** Display name (account name, or the local-device label). */
     val title: String,
-    /** Friendly account type for the subtitle ("Google", "WhatsApp", raw type, …). */
+    /** Friendly account type for the subtitle ("Google", raw type, …). */
     val typeLabel: String,
     val isLocal: Boolean,
-    /** Distinct dialable contacts in this account (a contact in two labels counts once). */
+    /** Distinct people in this account (a person in two labels counts once). */
     val contactCount: Int,
-    /** Labels with at least one dialable contact, plus the ungrouped leaf when present. */
+    /** Labels with at least one person, plus the ungrouped leaf when present. */
     val labels: List<LabelSource>,
 ) {
     /** Real labels only (without the ungrouped leaf) — drives the expand affordance. */
@@ -57,6 +50,9 @@ object ContactFilter {
 
     fun ungroupedKey(accountKey: String): String = "$accountKey$SEP$UNGROUPED_MARKER"
 
+    /** Account type embedded in a stored leaf/account key (first segment). */
+    fun accountTypeOfKey(key: String): String = key.substringBefore(SEP)
+
     fun isLocalAccount(accountName: String?, accountType: String?): Boolean =
         accountName.isNullOrBlank() && accountType.isNullOrBlank()
 
@@ -64,8 +60,6 @@ object ContactFilter {
     fun typeLabel(accountName: String?, accountType: String?): String = when {
         isLocalAccount(accountName, accountType) -> "מקומי במכשיר"
         accountType == "com.google" -> "Google"
-        accountType == "com.whatsapp" || accountType == "com.whatsapp.w4b" -> "WhatsApp"
-        accountType == "org.telegram.messenger" -> "Telegram"
         accountType == "com.samsung.android.contacts" -> "Samsung"
         accountType == "com.android.contacts.sim" || accountType == "com.android.sim" -> "SIM"
         accountType == "com.microsoft.office.outlook" -> "Outlook"
@@ -121,38 +115,6 @@ object ContactFilter {
         if (normalizeName(displayName) in excludedNormalized) return true
         return aliases.any { normalizeName(it) in excludedNormalized }
     }
-
-    fun isVisible(
-        leafKeys: Set<String>,
-        displayName: String,
-        aliases: List<String>,
-        deselected: Set<String>,
-        excludedNormalized: Set<String>,
-    ): Boolean {
-        if (isExcluded(displayName, aliases, excludedNormalized)) return false
-        if (leafKeys.isEmpty()) return true // unknown sources: fail open
-        return leafKeys.none { it in deselected }
-    }
-
-    fun filter(
-        entries: List<ContactEntry>,
-        deselected: Set<String>,
-        excludedNames: List<String>,
-    ): List<ContactEntry> {
-        if (deselected.isEmpty() && excludedNames.isEmpty()) return entries
-        val excluded = excludedNames.map { normalizeName(it) }.filter { it.isNotEmpty() }.toSet()
-        return entries.filter {
-            isVisible(it.sourceLeafKeys, it.displayName, it.aliases, deselected, excluded)
-        }
-    }
-
-    /**
-     * Distinct contacts in a dial-entry list. Entries are per-number (a contact with two
-     * selected numbers has two entries), so entry count is NOT a contact count — the
-     * "מוצגים X מתוך Y" line must use this, matching the per-account/label counts.
-     */
-    fun distinctContactCount(entries: List<ContactEntry>): Int =
-        entries.mapTo(HashSet()) { it.contactId }.size
 
     /**
      * Adds a name to the exclusion list. Returns the new list, or null when the name is

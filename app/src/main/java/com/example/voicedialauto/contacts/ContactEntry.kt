@@ -1,7 +1,11 @@
 package com.example.voicedialauto.contacts
 
-/** One dialable contact (one chosen phone number per contact). */
+/**
+ * One dial target: a visible person ([Person]) with one chosen phone number.
+ * Produced only by [ContactVisibility]; matching and lists consume these.
+ */
 data class ContactEntry(
+    /** Representative aggregated contactId of the person. */
     val contactId: Long,
     val displayName: String,
     val number: String,
@@ -11,14 +15,13 @@ data class ContactEntry(
      * Not shown in the UI; used only by [ContactMatcher].
      */
     val aliases: List<String> = emptyList(),
-    /**
-     * Account/label leaves this contact belongs to (see [ContactFilter]). Empty when the
-     * sources are unknown — such contacts fail open and are always shown.
-     */
-    val sourceLeafKeys: Set<String> = emptySet(),
+    /** Identity of the person behind this entry (see [Person.id]). */
+    val personId: String = contactId.toString(),
+    /** Whether [number] is a mobile (see [MobileNumbers]). */
+    val isMobile: Boolean = false,
 ) {
-    /** Unique per dial target (a contact may contribute several numbers). */
-    val key: String get() = "$contactId|${NumberSelector.digits(number)}"
+    /** Unique per dial target (a person may contribute several numbers). */
+    val key: String get() = "$personId|${NumberSelector.digits(number)}"
 }
 
 data class ScoredContact(val contact: ContactEntry, val score: Double)

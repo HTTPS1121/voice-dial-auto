@@ -14,43 +14,30 @@ class ContactDedupeTest {
         assertEquals("Dana-Lee", ContactDedupe.cleanName("Dana-Lee"))   // capitalised: not a tag
     }
 
-    @Test fun accountCopiesCollapseByNumber() {
-        val list = listOf(
-            ContactEntry(1, "משה כהן", "050-123-4567", "נייד"),
-            ContactEntry(2, "משה כהן Me", "+972501234567"),
-            ContactEntry(3, "meapi - משה כהן", "0501234567"),
-            ContactEntry(4, "משה לוי", "0529999999"),
+    @Test fun afterCatalogExactFullNameIsSingleMatch() {
+        // Google person + Me/WhatsApp shadow copies + two other משה: the shadow copies
+        // are ignored, so the exact full name matches exactly one person.
+        var raw = 0L
+        fun copy(id: Long, type: String?) = RawCopy(++raw, id, "x", type)
+        val copies = listOf(
+            copy(1, "com.google"), copy(2, "com.nfo.me.android"),
+            copy(3, "com.whatsapp"), copy(4, "com.google"), copy(5, "com.google"),
         )
-        val out = ContactDedupe.dedupe(list)
-        assertEquals(listOf("משה כהן", "משה לוי"), out.map { it.displayName })
-        assertEquals("נייד", out[0].numberLabel)
-        assertTrue("old names kept as aliases", "משה כהן Me" in out[0].aliases)
-    }
-
-    @Test fun cleanNameWinsEvenIfOnlyCopiesExist() {
-        val out = ContactDedupe.dedupe(listOf(
-            ContactEntry(2, "משה כהן Me", "+972501234567"),
-            ContactEntry(3, "meapi - משה כהן", "0501234567"),
-        ))
-        assertEquals("משה כהן", out.single().displayName)
-    }
-
-    @Test fun sameNameDifferentNumbersStaySeparate() {
-        val out = ContactDedupe.dedupe(listOf(
-            ContactEntry(1, "דנה", "0501111111", "נייד"),
-            ContactEntry(1, "דנה", "0372222222", "עבודה"),
-        ))
-        assertEquals(2, out.size)
-    }
-
-    @Test fun afterDedupeExactFullNameIsSingleMatch() {
-        val list = ContactDedupe.dedupe(listOf(
-            ContactEntry(1, "משה כהן", "0501234567"),
-            ContactEntry(2, "משה כהן Me", "0501234567"),
-            ContactEntry(3, "משה כהנא", "0507777777"),
-            ContactEntry(4, "משה לוי", "0508888888"),
-        ))
-        val r = ContactMatcher().match(listOf("משה כהן"), list)
+        fun phone(id: Long, name: String, number: String) =
+            RawPhone(id, copies[id.toInt() - 1].rawId, name, number, MobileNumbers.TYPE_MOBILE)
+        val catalog = ContactCatalogBuilder.build(
+            listOf(
+                phone(1, "משה כהן", "0501234567"),
+                phone(2, "משה כהן Me", "0501234567"),
+                phone(3, "meapi - משה כהן", "+972501234567"),
+                phone(4, "משה כהנא", "0507777777"),
+                phone(5, "משה לוי", "0508888888"),
+            ),
+            copies, emptyMap(), emptyMap(),
+        )
+        assertEquals(3, catalog.persons.size)
+        val entries = ContactVisibility.snapshot(catalog, FilterSettings()).entries
+        val r = ContactMatcher().match(listOf("משה כהן"), entries)
         assertTrue("got $r", r is ContactMatcher.Result.Single)
         assertEquals("משה כהן", (r as ContactMatcher.Result.Single).match.contact.displayName)
     }

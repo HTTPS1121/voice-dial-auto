@@ -41,6 +41,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.runtime.Composable
@@ -70,9 +71,11 @@ import com.example.voicedialauto.contacts.LabelSource
 import com.example.voicedialauto.util.Prefs
 
 /**
- * Settings → אנשי קשר: choose which contacts are shown/matched, by account and label,
- * plus a hand-written exclusion list. Every change is saved immediately and re-applied
- * to the in-memory cache, so phone and Android Auto matching update at once.
+ * Settings → אנשי קשר: choose which people are shown/matched — mobile-only switch,
+ * real accounts/labels (shadow accounts like WhatsApp/Telegram/Me are never shown and
+ * never a filter source, SPEC §6a), plus a hand-written exclusion list. Every change
+ * is saved immediately and re-applied to the in-memory cache through the one visibility
+ * function, so phone and Android Auto matching and the counts update at once.
  */
 @Composable
 fun ContactFilterSettings(
@@ -88,8 +91,10 @@ fun ContactFilterSettings(
     var loading by remember { mutableStateOf(hasPermission && accounts.isEmpty()) }
     var deselected by remember { mutableStateOf(prefs.deselectedContactSources) }
     var excluded by remember { mutableStateOf(prefs.excludedContactNames) }
+    var mobileOnly by remember { mutableStateOf(prefs.mobileOnlyContacts) }
     var shownCount by remember { mutableIntStateOf(ContactsCache.count) }
     var totalCount by remember { mutableIntStateOf(ContactsCache.totalCount) }
+    var shadowOnlyCount by remember { mutableIntStateOf(ContactsCache.shadowOnlyCount) }
     var expandedKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     LaunchedEffect(Unit) {
@@ -98,31 +103,74 @@ fun ContactFilterSettings(
                 accounts = ContactsCache.accounts
                 shownCount = ContactsCache.count
                 totalCount = ContactsCache.totalCount
+                shadowOnlyCount = ContactsCache.shadowOnlyCount
                 loading = false
             }
         }
     }
 
+    fun reapply() {
+        val shown = ContactsCache.applyFilter(context)
+        if (shown >= 0) {
+            shownCount = shown
+            accounts = ContactsCache.accounts
+            shadowOnlyCount = ContactsCache.shadowOnlyCount
+        }
+        totalCount = ContactsCache.totalCount
+        onChanged()
+    }
+
     fun applySelection(newDeselected: Set<String>) {
         deselected = newDeselected
         prefs.deselectedContactSources = newDeselected
-        val shown = ContactsCache.applyFilter(context)
-        if (shown >= 0) shownCount = shown
-        totalCount = ContactsCache.totalCount
-        onChanged()
+        reapply()
     }
 
     fun applyExcluded(newExcluded: List<String>) {
         excluded = newExcluded
         prefs.excludedContactNames = newExcluded
-        val shown = ContactsCache.applyFilter(context)
-        if (shown >= 0) shownCount = shown
-        totalCount = ContactsCache.totalCount
-        onChanged()
+        reapply()
+    }
+
+    fun applyMobileOnly(value: Boolean) {
+        mobileOnly = value
+        prefs.mobileOnlyContacts = value
+        reapply()
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
         SettingsGroup(title = stringResource(R.string.st_filter_title)) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = RoundedCornerShape(4.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { applyMobileOnly(!mobileOnly) }
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.st_filter_mobile_only),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = stringResource(R.string.st_filter_mobile_only_sum),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Switch(checked = mobileOnly, onCheckedChange = { applyMobileOnly(it) })
+                }
+            }
+
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 shape = RoundedCornerShape(4.dp),
@@ -167,6 +215,20 @@ fun ContactFilterSettings(
                         )
                     }
                 }
+            }
+
+            if (hasPermission && !loading) {
+                Text(
+                    text = stringResource(R.string.st_filter_shadow_info) +
+                        if (shadowOnlyCount > 0) {
+                            " " + stringResource(R.string.st_filter_shadow_only, shadowOnlyCount)
+                        } else {
+                            ""
+                        },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
             }
 
             when {
