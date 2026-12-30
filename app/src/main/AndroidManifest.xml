@@ -108,5 +108,11 @@
             android:authorities="${applicationId}.apk"
             android:exported="true"
             tools:ignore="ExportedContentProvider" />
+        <!-- Crash report screen (separate process, plain Views; see util/CrashCapture). -->
+        <activity
+            android:name=".util.CrashActivity"
+            android:exported="false"
+            android:process=":crash"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
     </application>
 </manifest>

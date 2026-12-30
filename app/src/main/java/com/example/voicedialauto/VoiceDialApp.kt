@@ -1,6 +1,7 @@
 package com.example.voicedialauto
 
 import android.app.Application
+import android.content.Context
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -10,6 +11,7 @@ import com.example.voicedialauto.flow.MicState
 import com.example.voicedialauto.speech.InterruptionMonitor
 import com.example.voicedialauto.speech.TtsSpeaker
 import com.example.voicedialauto.speech.VoiceRecognizer
+import com.example.voicedialauto.util.CrashCapture
 import com.example.voicedialauto.util.FileLog
 import com.google.android.material.color.DynamicColors
 import org.lsposed.hiddenapibypass.HiddenApiBypass
@@ -27,6 +29,11 @@ class VoiceDialApp : Application() {
     )
 
     private var bgSession: BgSession? = null
+
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(base)
+        CrashCapture.install(this)
+    }
 
     override fun onCreate() {
         super.onCreate()
