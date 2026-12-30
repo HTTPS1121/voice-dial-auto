@@ -153,6 +153,23 @@ class Prefs(context: Context) : LanguageSource, TimingSource {
             .coerceIn(VAD_HANGOVER_MIN_TENTHS, VAD_HANGOVER_MAX_TENTHS)
         set(v) = sp.edit().putInt(KEY_VAD_HANGOVER_TENTHS, v.coerceIn(VAD_HANGOVER_MIN_TENTHS, VAD_HANGOVER_MAX_TENTHS)).apply()
 
+    /**
+     * Contact filter (Settings → אנשי קשר): deselected account/label leaves.
+     * Empty = everything shown (the pre-filter default). See ContactFilter.
+     */
+    var deselectedContactSources: Set<String>
+        get() = sp.getStringSet(KEY_DESELECTED_SOURCES, emptySet())?.toSet() ?: emptySet()
+        set(v) = sp.edit().putStringSet(KEY_DESELECTED_SOURCES, v).apply()
+
+    /** Names the user excluded by hand; they win over account/label selection. */
+    var excludedContactNames: List<String>
+        get() = sp.getString(KEY_EXCLUDED_NAMES, "")
+            ?.split('\n')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()
+        set(v) = sp.edit().putString(KEY_EXCLUDED_NAMES, v.joinToString("\n")).apply()
+
+    val contactFilterActive: Boolean
+        get() = deselectedContactSources.isNotEmpty() || excludedContactNames.isNotEmpty()
+
     fun resetTimings() {
         sp.edit()
             .putInt(KEY_NAME_WINDOW_S, NAME_WINDOW_DEFAULT_S)
@@ -182,6 +199,8 @@ class Prefs(context: Context) : LanguageSource, TimingSource {
         const val KEY_COUNTDOWN_HALF_S = "countdown_half_s"
         const val KEY_LIST_COUNTDOWN_HALF_S = "list_countdown_half_s"
         private const val KEY_CONTINUE_WHEN_HIDDEN = "continue_when_hidden"
+        private const val KEY_DESELECTED_SOURCES = "deselected_contact_sources"
+        private const val KEY_EXCLUDED_NAMES = "excluded_contact_names"
         const val LIST_COUNTDOWN_DEFAULT_HALF_S = 0
         val NAME_WINDOW_DEFAULT_S = (DEFAULT_NAME_WINDOW_MS / 1000).toInt()   // 10
         const val NAME_WINDOW_MIN_S = 5

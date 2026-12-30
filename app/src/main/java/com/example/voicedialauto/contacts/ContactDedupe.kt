@@ -39,7 +39,7 @@ object ContactDedupe {
             val clean = cleanName(best.displayName)
             val aliases = (g.flatMap { listOf(it.displayName, cleanName(it.displayName)) + it.aliases })
                 .map { it.trim() }.filter { it.isNotBlank() && it != clean }.distinct()
-            best.copy(displayName = clean, aliases = aliases, numberLabel = best.numberLabel.ifBlank { g.firstNotNullOfOrNull { it.numberLabel.ifBlank { null } } ?: "" })
+            best.copy(displayName = clean, aliases = aliases, sourceLeafKeys = g.flatMap { it.sourceLeafKeys }.toSet(), numberLabel = best.numberLabel.ifBlank { g.firstNotNullOfOrNull { it.numberLabel.ifBlank { null } } ?: "" })
         }
     }
 }

@@ -170,6 +170,12 @@ fun VoiceDialTheme(
     val layoutDir = if (LocalConfiguration.current.layoutDirection == View.LAYOUT_DIRECTION_RTL)
         LayoutDirection.Rtl else LayoutDirection.Ltr
     CompositionLocalProvider(LocalLayoutDirection provides layoutDir) {
+        // Material 3 Expressive design system: expressive shapes/typography/colors here,
+        // expressive motion via ExpressiveMotion, expressive components in the screens.
+        // MaterialExpressiveTheme/MotionScheme are internal in material3 1.4 stable and
+        // public only in 1.5, which needs compileSdk 37 + AGP 9.1; adopting them is a
+        // toolchain upgrade, not done here to keep Android Auto compatibility (see SPEC 6b).
+        // Car UI is host-drawn templates and is unaffected.
         MaterialTheme(
             colorScheme = colorScheme,
             shapes = ExpressiveShapes,

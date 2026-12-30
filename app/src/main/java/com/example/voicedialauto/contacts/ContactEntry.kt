@@ -11,6 +11,11 @@ data class ContactEntry(
      * Not shown in the UI; used only by [ContactMatcher].
      */
     val aliases: List<String> = emptyList(),
+    /**
+     * Account/label leaves this contact belongs to (see [ContactFilter]). Empty when the
+     * sources are unknown — such contacts fail open and are always shown.
+     */
+    val sourceLeafKeys: Set<String> = emptySet(),
 ) {
     /** Unique per dial target (a contact may contribute several numbers). */
     val key: String get() = "$contactId|${NumberSelector.digits(number)}"

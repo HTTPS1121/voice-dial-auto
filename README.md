@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-0.25--v18-4C6EF5?style=for-the-badge" />
+  <img alt="Version" src="https://img.shields.io/badge/version-0.26--v18-4C6EF5?style=for-the-badge" />
   <img alt="Android 8+" src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white" />
   <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-2.2-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white" />
   <img alt="Android Auto" src="https://img.shields.io/badge/Android%20Auto-Car%20App-4285F4?style=for-the-badge&logo=androidauto&logoColor=white" />
@@ -22,7 +22,7 @@
   <img alt="targetSdk 36" src="https://img.shields.io/badge/targetSdk-36-grey?style=flat-square" />
   <img alt="JDK 17" src="https://img.shields.io/badge/JDK-17-orange?style=flat-square&logo=openjdk&logoColor=white" />
   <img alt="Car App 1.7" src="https://img.shields.io/badge/androidx.car.app-1.7.0-blue?style=flat-square" />
-  <img alt="Compose Material 3" src="https://img.shields.io/badge/Compose-Material%203-black?style=flat-square" />
+  <img alt="Compose Material 3" src="https://img.shields.io/badge/Compose-Material%203%20Expressive-black?style=flat-square" />
 </p>
 
 ---
@@ -86,7 +86,8 @@ The duck stays down from the first listen, through the list and the countdown, u
 
 **Phone**
 - Same state machine as the car
-- Material 3 / Material You
+- Material 3 Expressive / Material You
+- Choose which contacts show, by account & label, plus excluded names (Settings → Contacts)
 - Big mic FAB, live transcript, countdown card
 - Gear → language, timings, VAD, diagnostics
 
@@ -118,7 +119,7 @@ Android Auto only shows Car App Library apps that look like they came from **Pla
 
 ### 1. Install Voice Dial
 
-Download [**VoiceDial-0.25-v18.apk**](https://github.com/HTTPS1121/voice-dial-auto/releases/latest) → open on the phone (unknown sources) → grant **microphone**, **contacts**, **phone**.
+Download [**VoiceDial-0.26-v18.apk**](https://github.com/HTTPS1121/voice-dial-auto/releases/latest) → open on the phone (unknown sources) → grant **microphone**, **contacts**, **phone**.
 
 ### 2. Install Shizuku
 
@@ -272,7 +273,8 @@ Phone UI and car UI only **render** `DialState`. Behavior lives in `DialControll
 
 **טלפון**
 - אותה מכונת מצבים כמו ברכב
-- Material 3 / Material You
+- Material 3 Expressive / Material You
+- בחירת אנשי קשר לפי חשבון ותגית, ושמות להחרגה (הגדרות ← אנשי קשר)
 - כפתור מיקרופון גדול, תמליל חי, כרטיס ספירה
 - גלגל שיניים > שפה, זמנים, VAD, אבחון
 
@@ -297,7 +299,7 @@ Phone UI and car UI only **render** `DialState`. Behavior lives in `DialControll
 
 ### 1. מתקינים את חיוג קולי
 
-מורידים [**VoiceDial-0.25-v18.apk**](https://github.com/HTTPS1121/voice-dial-auto/releases/latest) > פותחים בטלפון (מקור לא ידוע) > מאשרים **מיקרופון**, **אנשי קשר**, **טלפון**.
+מורידים [**VoiceDial-0.26-v18.apk**](https://github.com/HTTPS1121/voice-dial-auto/releases/latest) > פותחים בטלפון (מקור לא ידוע) > מאשרים **מיקרופון**, **אנשי קשר**, **טלפון**.
 
 ### 2. מתקינים Shizuku
 

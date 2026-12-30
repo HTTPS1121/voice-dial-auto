@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import com.example.voicedialauto.util.Prefs
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -29,6 +30,12 @@ import java.util.concurrent.atomic.AtomicInteger
  *    ContentObserver saw a contacts change;
  *  - refresh() while a load is running just waits for it (no restart);
  *  - the match index ([ContactIndex]) is built on the loader thread right after each load.
+ *
+ * Contact filter: [snapshot] is what matching/UI see — the raw load filtered by the
+ * account/label selection + excluded names from Settings ([ContactFilter]). The unfiltered
+ * load is kept in [rawSnapshot] so a settings change re-filters in memory via [applyFilter]
+ * without another ContactsContract scan. An empty filtered list with a non-empty raw list is
+ * a real answer ("nothing selected"), not a loading race, and is served as-is.
  */
 object ContactsCache {
     private const val TAG = "ContactsCache"
@@ -36,7 +43,14 @@ object ContactsCache {
     private val main = Handler(Looper.getMainLooper())
     private val generation = AtomicInteger(0)
 
+    /** Filtered contacts — the only list matching and the UI ever see. */
     @Volatile var snapshot: List<ContactEntry>? = null
+        private set
+    /** Unfiltered load, kept so settings changes re-filter without rescanning. */
+    @Volatile var rawSnapshot: List<ContactEntry>? = null
+        private set
+    /** Account/label tree from the last load, for the settings filter UI. */
+    @Volatile var accounts: List<AccountSource> = emptyList()
         private set
     /** elapsedRealtime of the last finished load, or 0 if never. */
     @Volatile var lastSyncElapsedMs: Long = 0L
@@ -53,6 +67,10 @@ object ContactsCache {
     const val MAX_AGE_MS = 10 * 60_000L
 
     val count: Int get() = snapshot?.size ?: 0
+    /** Dialable contacts before the settings filter. */
+    val totalCount: Int get() = rawSnapshot?.size ?: 0
+    /** True when contacts exist but the filter hides all of them. */
+    val filterEmptied: Boolean get() = snapshot.isNullOrEmpty() && !rawSnapshot.isNullOrEmpty()
 
     /** Reload only when needed (empty / stale / changed). Cheap to call on every listening start. */
     fun ensureFresh(context: Context) {
@@ -60,7 +78,8 @@ object ContactsCache {
         observe(app)
         val s = snapshot
         val age = SystemClock.elapsedRealtime() - lastSyncElapsedMs
-        if (s.isNullOrEmpty() || dirty || lastSyncElapsedMs == 0L || age > MAX_AGE_MS) refresh(app)
+        val emptyButLoaded = s.isNullOrEmpty() && !rawSnapshot.isNullOrEmpty()
+        if ((s.isNullOrEmpty() && !emptyButLoaded) || dirty || lastSyncElapsedMs == 0L || age > MAX_AGE_MS) refresh(app)
     }
 
     private fun observe(app: Context) {
@@ -103,7 +122,12 @@ object ContactsCache {
     fun withContacts(context: Context, block: (List<ContactEntry>) -> Unit) {
         val hit = synchronized(waiters) {
             val s = snapshot
-            if (s != null && s.isNotEmpty()) s else null
+            when {
+                s != null && s.isNotEmpty() -> s
+                // Filter hides everything: that is the user's selection, not a race.
+                s != null && !rawSnapshot.isNullOrEmpty() -> s
+                else -> null
+            }
         }
         if (hit != null) {
             block(hit)
@@ -116,19 +140,28 @@ object ContactsCache {
         io.execute {
             dirty = false
             val t0 = SystemClock.elapsedRealtime()
-            val list = runCatching { ContactsRepository(app).loadDialableContacts() }
+            val loaded = runCatching { ContactsRepository(app).loadAll() }
                 .onFailure { Log.e(TAG, "load failed", it) }
-                .getOrDefault(emptyList())
+                .getOrDefault(ContactsRepository.Loaded(emptyList(), emptyList()))
             val tLoad = SystemClock.elapsedRealtime()
+            val prefs = Prefs(app)
+            val list = ContactFilter.filter(
+                loaded.entries, prefs.deselectedContactSources, prefs.excludedContactNames,
+            )
             // Prewarm the matcher index here, off the main thread (cached by list identity).
             if (list.isNotEmpty()) runCatching { ContactIndex.of(list) }
             lastLoadMs = SystemClock.elapsedRealtime() - t0
-            Log.i(TAG, "load gen=$gen size=${list.size} query=${tLoad - t0}ms index=${ContactIndex.lastBuildMs}ms")
-            main.post { onLoadFinished(app, gen, list) }
+            Log.i(TAG, "load gen=$gen size=${list.size}/${loaded.entries.size} accounts=${loaded.accounts.size} query=${tLoad - t0}ms index=${ContactIndex.lastBuildMs}ms")
+            main.post { onLoadFinished(app, gen, loaded, list) }
         }
     }
 
-    private fun onLoadFinished(app: Context, gen: Int, list: List<ContactEntry>) {
+    private fun onLoadFinished(
+        app: Context,
+        gen: Int,
+        loaded: ContactsRepository.Loaded,
+        list: List<ContactEntry>,
+    ) {
         var restartApp: Context? = null
         var restartGen = 0
         var pending: List<(List<ContactEntry>) -> Unit> = emptyList()
@@ -138,7 +171,13 @@ object ContactsCache {
                 restartGen = generation.get()
                 loading = true
             } else {
-                if (list.isNotEmpty() || snapshot.isNullOrEmpty()) snapshot = list
+                // Empty results never wipe a good list — unless the filter emptied it,
+                // which is a deliberate selection over a non-empty raw load.
+                if (loaded.entries.isNotEmpty() || snapshot.isNullOrEmpty()) {
+                    rawSnapshot = loaded.entries
+                    accounts = loaded.accounts
+                    snapshot = list
+                }
                 lastSyncElapsedMs = SystemClock.elapsedRealtime()
                 loading = false
                 pending = waiters.toList()
@@ -154,9 +193,28 @@ object ContactsCache {
         pending.forEach { it(ready) }
     }
 
+    /**
+     * Re-applies the settings filter to the in-memory raw load. Called right after the user
+     * changes the selection/exclusions so phone + car matching update immediately.
+     * Returns the filtered count, or -1 when nothing is loaded yet (next load will filter).
+     */
+    fun applyFilter(context: Context): Int {
+        val raw = rawSnapshot ?: return -1
+        val prefs = Prefs(context.applicationContext)
+        val filtered = ContactFilter.filter(
+            raw, prefs.deselectedContactSources, prefs.excludedContactNames,
+        )
+        synchronized(waiters) { snapshot = filtered }
+        if (filtered.isNotEmpty()) io.execute { runCatching { ContactIndex.of(filtered) } }
+        Log.i(TAG, "filter applied: ${filtered.size}/${raw.size} shown")
+        return filtered.size
+    }
+
     internal fun resetForTests() {
         synchronized(waiters) {
             snapshot = null
+            rawSnapshot = null
+            accounts = emptyList()
             loading = false
             generation.set(0)
             waiters.clear()
@@ -168,6 +226,7 @@ object ContactsCache {
     internal fun seedForTests(list: List<ContactEntry>) {
         synchronized(waiters) {
             snapshot = list
+            rawSnapshot = list
             loading = false
             lastSyncElapsedMs = SystemClock.elapsedRealtime()
         }

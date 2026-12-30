@@ -15,7 +15,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -60,7 +59,7 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PersonSearch
-import androidx.compose.material.icons.rounded.PhoneForwarded
+import androidx.compose.material.icons.automirrored.rounded.PhoneForwarded
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -119,6 +118,7 @@ import com.example.voicedialauto.playreg.PlayRegistration
 import com.example.voicedialauto.speech.RecognizerSessionLog
 import com.example.voicedialauto.speech.VadStatus
 import com.example.voicedialauto.speech.vad.VadSelfTest
+import com.example.voicedialauto.ui.ContactFilterSettings
 import com.example.voicedialauto.ui.SettingsGroup
 import com.example.voicedialauto.ui.SettingsSliderTile
 import com.example.voicedialauto.ui.SettingsSwitchTile
@@ -264,7 +264,7 @@ private fun SettingsNavigationHost(
                         )
                     }
                 },
-                colors = TopAppBarDefaults.largeTopAppBarColors(
+                colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
                     scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
                 ),
@@ -275,12 +275,15 @@ private fun SettingsNavigationHost(
         AnimatedContent(
             targetState = currentScreen,
             transitionSpec = {
+                // Material 3 Expressive motion: spatial spec for movement, effects for fade.
+                val spatial = com.example.voicedialauto.ui.ExpressiveMotion.spatialSpec<androidx.compose.ui.unit.IntOffset>()
+                val effects = com.example.voicedialauto.ui.ExpressiveMotion.effectsSpec<Float>()
                 if (targetState != SettingsScreenId.ROOT) {
-                    (slideInHorizontally(tween(240)) { -it / 4 } + fadeIn(tween(200))) togetherWith
-                        (slideOutHorizontally(tween(200)) { it / 4 } + fadeOut(tween(150)))
+                    (slideInHorizontally(spatial) { -it / 4 } + fadeIn(effects)) togetherWith
+                        (slideOutHorizontally(spatial) { it / 4 } + fadeOut(effects))
                 } else {
-                    (slideInHorizontally(tween(240)) { it / 4 } + fadeIn(tween(200))) togetherWith
-                        (slideOutHorizontally(tween(200)) { -it / 4 } + fadeOut(tween(150)))
+                    (slideInHorizontally(spatial) { it / 4 } + fadeIn(effects)) togetherWith
+                        (slideOutHorizontally(spatial) { -it / 4 } + fadeOut(effects))
                 }
             },
             modifier = Modifier
@@ -317,6 +320,7 @@ private fun SettingsNavigationHost(
                             onChanged = onForceRefresh,
                         )
                         SettingsScreenId.CONTACTS -> ContactsSubScreen(
+                            prefs = prefs,
                             refreshTick = refreshTick,
                             onChanged = onForceRefresh,
                         )
@@ -359,6 +363,8 @@ private fun RootSettingsContent(
     val aaStatus = remember(refreshTick) { InstallSourceStatus.read(context) }
     val missingPerms = remember(refreshTick) { Permissions.missing(context) }
     val contactsCount = remember(refreshTick) { ContactsCache.count }
+    val contactsTotal = remember(refreshTick) { ContactsCache.totalCount }
+    val filterActive = remember(refreshTick) { prefs.contactFilterActive }
 
     Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
         SettingsGroup(title = "מראה והתאמה אישית") {
@@ -406,7 +412,11 @@ private fun RootSettingsContent(
         SettingsGroup(title = "אנשי קשר ורכב") {
             SettingsTile(
                 title = stringResource(R.string.st_hdr_contacts),
-                subtitle = stringResource(R.string.st_contacts_count_sum, contactsCount),
+                subtitle = if (filterActive && contactsTotal > 0) {
+                    stringResource(R.string.st_filter_shown, contactsCount, contactsTotal)
+                } else {
+                    stringResource(R.string.st_contacts_count_sum, contactsCount)
+                },
                 icon = Icons.Rounded.Contacts,
                 iconBg = Color(0xFFFFD8E4),
                 iconTint = Color(0xFF31111D),
@@ -832,7 +842,7 @@ private fun DialSubScreen(
             SettingsSwitchTile(
                 title = stringResource(R.string.st_action_call),
                 subtitle = stringResource(R.string.st_action_call_sum),
-                icon = Icons.Rounded.PhoneForwarded,
+                icon = Icons.AutoMirrored.Rounded.PhoneForwarded,
                 checked = actionCall,
                 onCheckedChange = {
                     actionCall = it
@@ -846,6 +856,7 @@ private fun DialSubScreen(
 
 @Composable
 private fun ContactsSubScreen(
+    prefs: Prefs,
     refreshTick: Int,
     onChanged: () -> Unit,
 ) {
@@ -898,6 +909,8 @@ private fun ContactsSubScreen(
                 onClick = { showMatcherDialog = true },
             )
         }
+
+        ContactFilterSettings(prefs = prefs, onChanged = onChanged)
     }
 
     fun runMatch(text: String) {

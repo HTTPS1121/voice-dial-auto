@@ -134,7 +134,7 @@
     <string name="st_hdr_dial">חיוג</string>
     <string name="st_hdr_dial_sum">השהיה אחרי התאמה אחת / אחרי הרשימה, יציאה, ACTION_CALL</string>
     <string name="st_hdr_contacts">אנשי קשר</string>
-    <string name="st_hdr_contacts_sum">סנכרון, מספר טעון, בדיקת התאמה</string>
+    <string name="st_hdr_contacts_sum">בחירת חשבונות ותגיות, סנכרון, בדיקת התאמה</string>
     <string name="st_hdr_aa">הצגה ב-Android Auto</string>
     <string name="st_hdr_aa_sum">רישום כ-Play (Shizuku)</string>
     <string name="st_hdr_diag">אבחון</string>
@@ -181,4 +181,25 @@
         <item>normal</item>
         <item>high</item>
     </string-array>
+
+    <!-- Contact filter: accounts / labels / excluded names -->
+    <string name="st_filter_title">אילו אנשי קשר יוצגו</string>
+    <string name="st_filter_sum">רק אנשי קשר נבחרים יזוהו ויוצגו בטלפון וב-Android Auto. המספר ליד כל שורה הוא אנשי קשר עם מספר טלפון.</string>
+    <string name="st_filter_shown">מוצגים %1$d מתוך %2$d אנשי קשר</string>
+    <string name="st_filter_select_all">בחר הכול</string>
+    <string name="st_filter_clear">בטל בחירה</string>
+    <string name="st_filter_none_selected">לא נבחר אף איש קשר — הזיהוי לא ימצא שמות. בחר חשבון או תגית, או לחץ «בחר הכול».</string>
+    <string name="st_filter_loading">טוען חשבונות ותגיות…</string>
+    <string name="st_filter_empty">לא נמצאו חשבונות עם אנשי קשר בעלי מספר טלפון.</string>
+    <string name="st_filter_no_permission">אין הרשאת אנשי קשר, אז אי אפשר להציג חשבונות ותגיות.</string>
+    <string name="st_filter_open_settings">פתח הגדרות מערכת</string>
+    <string name="st_filter_expand">הצג תגיות של %1$s</string>
+    <string name="st_filter_collapse">הסתר תגיות של %1$s</string>
+    <string name="st_excluded_title">שמות להחרגה</string>
+    <string name="st_excluded_sum">שם שמופיע כאן לא יוצג ולא יזוהה, גם אם החשבון או התגית שלו נבחרו.</string>
+    <string name="st_excluded_hint">שם מלא להחרגה, למשל: דנה כהן</string>
+    <string name="st_excluded_add">הוסף</string>
+    <string name="st_excluded_empty">אין שמות מוחרגים.</string>
+    <string name="st_excluded_duplicate">השם הזה כבר מוחרג.</string>
+    <string name="st_excluded_remove">הסר החרגה של %1$s</string>
 </resources>
