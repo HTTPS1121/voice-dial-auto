@@ -119,7 +119,7 @@ Android Auto only shows Car App Library apps that look like they came from **Pla
 
 ### 1. Install Voice Dial
 
-Download [**VoiceDial-0.26-v18.apk**](https://github.com/HTTPS1121/voice-dial-auto/releases/latest) → open on the phone (unknown sources) → grant **microphone**, **contacts**, **phone**.
+Download [**VoiceDial-0.27-v18.apk**](https://github.com/HTTPS1121/voice-dial-auto/releases/latest) → open on the phone (unknown sources) → grant **microphone**, **contacts**, **phone**.
 
 ### 2. Install Shizuku
 
@@ -299,7 +299,7 @@ Phone UI and car UI only **render** `DialState`. Behavior lives in `DialControll
 
 ### 1. מתקינים את חיוג קולי
 
-מורידים [**VoiceDial-0.26-v18.apk**](https://github.com/HTTPS1121/voice-dial-auto/releases/latest) > פותחים בטלפון (מקור לא ידוע) > מאשרים **מיקרופון**, **אנשי קשר**, **טלפון**.
+מורידים [**VoiceDial-0.27-v18.apk**](https://github.com/HTTPS1121/voice-dial-auto/releases/latest) > פותחים בטלפון (מקור לא ידוע) > מאשרים **מיקרופון**, **אנשי קשר**, **טלפון**.
 
 ### 2. מתקינים Shizuku
 
