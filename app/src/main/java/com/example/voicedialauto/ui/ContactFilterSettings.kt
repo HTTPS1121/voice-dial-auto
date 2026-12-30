@@ -71,7 +71,7 @@ import com.example.voicedialauto.contacts.LabelSource
 import com.example.voicedialauto.util.Prefs
 
 /**
- * Settings → אנשי קשר: choose which people are shown/matched — mobile-only switch,
+ * Settings → אנשי קשר: choose which people are shown/matched — has-phone-only switch,
  * real accounts/labels (shadow accounts like WhatsApp/Telegram/Me are never shown and
  * never a filter source, SPEC §6a), plus a hand-written exclusion list. Every change
  * is saved immediately and re-applied to the in-memory cache through the one visibility
@@ -91,7 +91,7 @@ fun ContactFilterSettings(
     var loading by remember { mutableStateOf(hasPermission && accounts.isEmpty()) }
     var deselected by remember { mutableStateOf(prefs.deselectedContactSources) }
     var excluded by remember { mutableStateOf(prefs.excludedContactNames) }
-    var mobileOnly by remember { mutableStateOf(prefs.mobileOnlyContacts) }
+    var hasPhoneOnly by remember { mutableStateOf(prefs.hasPhoneOnlyContacts) }
     var shownCount by remember { mutableIntStateOf(ContactsCache.count) }
     var totalCount by remember { mutableIntStateOf(ContactsCache.totalCount) }
     var shadowOnlyCount by remember { mutableIntStateOf(ContactsCache.shadowOnlyCount) }
@@ -132,9 +132,9 @@ fun ContactFilterSettings(
         reapply()
     }
 
-    fun applyMobileOnly(value: Boolean) {
-        mobileOnly = value
-        prefs.mobileOnlyContacts = value
+    fun applyHasPhoneOnly(value: Boolean) {
+        hasPhoneOnly = value
+        prefs.hasPhoneOnlyContacts = value
         reapply()
     }
 
@@ -148,26 +148,26 @@ fun ContactFilterSettings(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { applyMobileOnly(!mobileOnly) }
+                        .clickable { applyHasPhoneOnly(!hasPhoneOnly) }
                         .padding(horizontal = 18.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            text = stringResource(R.string.st_filter_mobile_only),
+                            text = stringResource(R.string.st_filter_has_phone_only),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = stringResource(R.string.st_filter_mobile_only_sum),
+                            text = stringResource(R.string.st_filter_has_phone_only_sum),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     Spacer(Modifier.width(12.dp))
-                    Switch(checked = mobileOnly, onCheckedChange = { applyMobileOnly(it) })
+                    Switch(checked = hasPhoneOnly, onCheckedChange = { applyHasPhoneOnly(it) })
                 }
             }
 

@@ -5,7 +5,6 @@ package com.example.voicedialauto.contacts
  *  - the user's default number if set; else
  *  - the single mobile number if there is exactly one; else
  *  - every distinct number (one row each, so the list shows "Mobile / Work / Home").
- * With mobile-only on, the caller passes mobile numbers only (see [ContactVisibility]).
  */
 object NumberSelector {
     fun select(numbers: List<ContactNumber>): List<ContactNumber> {

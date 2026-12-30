@@ -11,21 +11,22 @@ package com.example.voicedialauto.contacts
  *     hides everyone who belongs to it, even if they also belong to another selected
  *     account/label (no bypass through another copy). A person with no sources
  *     (shadow-only, or sources unknown after a partial load) always passes this rule;
- *  3. when [FilterSettings.mobileOnly] is on, they have at least one mobile number.
+ *  3. when [FilterSettings.hasPhoneOnly] is on, they have at least one phone number
+ *     of ANY kind (mobile, home/landline, work, …). A landline is a valid number to
+ *     dial and is never hidden by this switch; only people with no number at all are.
  *
  * Dial numbers for a visible person are chosen as before (default > single mobile >
- * every number as its own row); with mobile-only on, the choice is made among mobile
- * numbers only, so dialing also goes to a mobile.
+ * every number as its own row), landlines included.
  */
 data class FilterSettings(
     /** Deselected (real account, label) leaves. Empty = everything shown. */
     val deselectedLeaves: Set<String> = emptySet(),
     val excludedNames: List<String> = emptyList(),
-    /** Show/match only people with a mobile number, and dial the mobile. Default off. */
-    val mobileOnly: Boolean = false,
+    /** Show/match only people who have some phone number to dial. Default off. */
+    val hasPhoneOnly: Boolean = false,
 ) {
     val isActive: Boolean
-        get() = deselectedLeaves.isNotEmpty() || excludedNames.isNotEmpty() || mobileOnly
+        get() = deselectedLeaves.isNotEmpty() || excludedNames.isNotEmpty() || hasPhoneOnly
 }
 
 object ContactVisibility {
@@ -34,13 +35,14 @@ object ContactVisibility {
     data class Snapshot(
         /** Dial entries for visible people — the list matching runs against. */
         val entries: List<ContactEntry>,
-        /** Visible people (exactly the people behind [entries]). */
+        /** Visible people. With hasPhoneOnly off this can include people with no
+         *  number at all: they are shown/counted but produce no dial entries. */
         val shownCount: Int,
         /** All people in the catalog. */
         val totalCount: Int,
         /**
          * Real-account tree for Settings, counts recomputed for these settings: people
-         * in the account/label who pass the OTHER rules (exclusions + mobile-only),
+         * in the account/label who pass the OTHER rules (exclusions + has-phone-only),
          * i.e. how many people that source actually touches right now.
          */
         val accounts: List<AccountSource>,
@@ -55,7 +57,7 @@ object ContactVisibility {
             person.sourceLeafKeys.none { it in settings.deselectedLeaves }
         }
         return Snapshot(
-            entries = visible.flatMap { dialEntries(it, settings.mobileOnly) },
+            entries = visible.flatMap { dialEntries(it) },
             shownCount = visible.size,
             totalCount = catalog.persons.size,
             accounts = recount(catalog.accounts, candidates),
@@ -72,13 +74,12 @@ object ContactVisibility {
         if (ContactFilter.isExcluded(person.displayName, person.aliases, excludedNormalized)) {
             return false
         }
-        if (settings.mobileOnly && !person.hasMobile) return false
+        if (settings.hasPhoneOnly && !person.hasPhone) return false
         return true
     }
 
-    private fun dialEntries(person: Person, mobileOnly: Boolean): List<ContactEntry> {
-        val pool = if (mobileOnly) person.numbers.filter { it.isMobile } else person.numbers
-        return NumberSelector.select(pool).map { number ->
+    private fun dialEntries(person: Person): List<ContactEntry> {
+        return NumberSelector.select(person.numbers).map { number ->
             ContactEntry(
                 contactId = person.contactId,
                 displayName = person.displayName,

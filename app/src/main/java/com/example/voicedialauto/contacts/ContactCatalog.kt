@@ -17,7 +17,7 @@ package com.example.voicedialauto.contacts
  *    home/office line) does not merge people.
  *  - A person who exists ONLY in shadow accounts stays a normal person for matching
  *    (name/number from the only copy there is) but has no sources, so account/label
- *    selection can never hide them — only name exclusion and mobile-only apply. Settings
+ *    selection can never hide them — only name exclusion and has-phone-only apply. Settings
  *    shows how many such people exist. If a real copy has no number at all (the number
  *    sits only on the shadow copy of the same contactId), the number is borrowed from
  *    the shadow copy so the person does not vanish; the source stays the real account.
@@ -25,6 +25,11 @@ package com.example.voicedialauto.contacts
  *    a copy without a label sits under its account's "ungrouped" leaf.
  *  - A person's *numbers* come from their real copies, merged by digits. Each number
  *    knows whether it is a mobile (see [MobileNumbers]).
+ *  - A person with NO phone number at all (real copy, name only) is in the model too,
+ *    with empty [Person.numbers]: shown and counted like everyone else, but producing
+ *    no dial entries. The "רק אנשי קשר עם מספר טלפון" switch hides exactly these
+ *    people; a landline-only person is dialable and never hidden by it. A phoneless
+ *    shadow-only copy is ignored entirely (no number to dial, shadow account).
  *  - If source loading failed entirely (no copies), people are built from numbers alone
  *    with no sources and stay visible: a loading glitch never hides the address book.
  */
@@ -54,6 +59,9 @@ data class RawPhone(
     val isSuperPrimary: Boolean = false,
 )
 
+/** An aggregated contact with no phone number at all, as fetched from ContactsContract. */
+data class PhonelessContact(val contactId: Long, val name: String)
+
 /** One phone number of a person, merged across copies. */
 data class ContactNumber(
     val number: String,
@@ -77,6 +85,9 @@ data class Person(
     val shadowOnly: Boolean = false,
 ) {
     val hasMobile: Boolean get() = numbers.any { it.isMobile }
+
+    /** Any number to dial at all — mobile, landline/home, work, anything. */
+    val hasPhone: Boolean get() = numbers.isNotEmpty()
 }
 
 /** Everything one load produces: people plus the real-account tree for Settings. */
@@ -159,9 +170,9 @@ object ContactCatalogBuilder {
         copies: List<RawCopy>,
         groupTitles: Map<Long, String>,
         aliasesByContactId: Map<Long, List<String>>,
+        phoneless: List<PhonelessContact> = emptyList(),
     ): ContactCatalog {
         val usablePhones = phones.filter { it.number.isNotBlank() && it.name.isNotBlank() }
-        if (usablePhones.isEmpty()) return ContactCatalog.EMPTY
 
         val copiesByRawId = copies.associateBy { it.rawId }
         val copiesByContact = copies.groupBy { it.contactId }
@@ -174,6 +185,7 @@ object ContactCatalogBuilder {
         // no copy info -> all phones, no sources (fail open).
         data class Node(
             val contactId: Long,
+            val name: String,
             val phones: List<RawPhone>,
             val realCopies: List<RawCopy>,
             val shadowOnly: Boolean,
@@ -194,12 +206,28 @@ object ContactCatalogBuilder {
             if (chosen.isEmpty()) return@mapNotNull null
             Node(
                 contactId = contactId,
+                name = chosen.first().name,
                 phones = chosen,
                 realCopies = realCopies,
                 shadowOnly = sourcesKnown && contactCopies.isNotEmpty() && realCopies.isEmpty(),
             )
         }
-        if (nodes.isEmpty()) return ContactCatalog.EMPTY
+        // People with no number at all: real copies only (a phoneless shadow-only copy
+        // is ignored), and only when sources are known — otherwise we cannot tell a
+        // real phoneless contact from a shadow mirror, and fail-open applies to
+        // dialable people, not to inventing undialable ones.
+        val phoneContactIds = nodes.map { it.contactId }.toSet()
+        val phonelessNodes = if (!sourcesKnown) emptyList() else phoneless
+            .filter { it.name.isNotBlank() && it.contactId !in phoneContactIds }
+            .distinctBy { it.contactId }
+            .mapNotNull { contact ->
+                val realCopies = copiesByContact[contact.contactId].orEmpty()
+                    .filter { !AccountKinds.isShadow(it.accountType) }
+                if (realCopies.isEmpty()) return@mapNotNull null
+                Node(contact.contactId, contact.name, emptyList(), realCopies, shadowOnly = false)
+            }
+        val allNodes = nodes + phonelessNodes
+        if (allNodes.isEmpty()) return ContactCatalog.EMPTY
 
         // Merge nodes into people: same number AND same cleaned normalized name.
         val parent = HashMap<Long, Long>()
@@ -215,8 +243,8 @@ object ContactCatalogBuilder {
             if (ra != rb) parent[maxOf(ra, rb)] = minOf(ra, rb)
         }
         val byNumberAndName = HashMap<Pair<String, String>, Long>()
-        for (node in nodes) {
-            val nameKey = ContactFilter.normalizeName(node.phones.first().name)
+        for (node in allNodes) {
+            val nameKey = ContactFilter.normalizeName(node.name)
             if (nameKey.isEmpty()) continue
             for (row in node.phones) {
                 val key = ContactDedupe.numberKey(row.number) to nameKey
@@ -225,7 +253,7 @@ object ContactCatalogBuilder {
             }
         }
 
-        val persons = nodes.groupBy { find(it.contactId) }.values.map { merged ->
+        val persons = allNodes.groupBy { find(it.contactId) }.values.map { merged ->
             // A shadow-only copy of a person who also has a real copy is absorbed and
             // contributes nothing (no numbers, no name, no sources). Only when every
             // merged copy is shadow does the person stay shadow-only.
@@ -233,13 +261,14 @@ object ContactCatalogBuilder {
             val contactIds = group.map { it.contactId }.sorted()
             val rows = group.flatMap { it.phones }
             // Cleanest name wins (no account tag to strip, then shortest), as in v15.
-            val bestName = rows.map { it.name }.distinct().minWith(
+            val bestName = (rows.map { it.name } + group.map { it.name }).distinct().minWith(
                 compareBy<String> { if (ContactDedupe.cleanName(it) == it.trim()) 0 else 1 }
                     .thenBy { ContactDedupe.cleanName(it).length },
             )
             val displayName = ContactDedupe.cleanName(bestName)
             val aliases = (
-                rows.flatMap { listOf(it.name, ContactDedupe.cleanName(it.name)) } +
+                (rows.map { it.name } + group.map { it.name })
+                    .flatMap { listOf(it, ContactDedupe.cleanName(it)) } +
                     contactIds.flatMap { aliasesByContactId[it].orEmpty() }
                 ).map { it.trim() }.filter { it.isNotBlank() && it != displayName }.distinct()
             val numbers = rows.groupBy { NumberSelector.digits(it.number) }.values.map { same ->

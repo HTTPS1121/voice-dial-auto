@@ -203,7 +203,7 @@ object ContactsCache {
 
     /**
      * Re-applies the settings filter to the in-memory catalog. Called right after the
-     * user changes the selection/exclusions/mobile-only so phone + car matching update
+     * user changes the selection/exclusions/has-phone-only so phone + car matching update
      * immediately. Returns the shown people count, or -1 when nothing is loaded yet
      * (the next load filters with the current prefs).
      */

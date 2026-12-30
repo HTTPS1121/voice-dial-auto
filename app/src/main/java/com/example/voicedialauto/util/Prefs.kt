@@ -182,14 +182,22 @@ class Prefs(context: Context) : LanguageSource, TimingSource {
             ?.split('\n')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()
         set(v) = sp.edit().putString(KEY_EXCLUDED_NAMES, v.joinToString("\n")).apply()
 
-    /** "רק מספרי נייד": show/match only people with a mobile number. Default off. */
-    var mobileOnlyContacts: Boolean
-        get() = sp.getBoolean(KEY_MOBILE_ONLY, false)
-        set(v) = sp.edit().putBoolean(KEY_MOBILE_ONLY, v).apply()
+    /**
+     * "רק אנשי קשר עם מספר טלפון": show/match only people who have some number to
+     * dial (landline counts). Default off. Migrates the 0.30 mobile-only switch state:
+     * whoever turned it on meant "hide people with no number" (SPEC §6a).
+     */
+    var hasPhoneOnlyContacts: Boolean
+        get() = if (sp.contains(KEY_HAS_PHONE_ONLY)) {
+            sp.getBoolean(KEY_HAS_PHONE_ONLY, false)
+        } else {
+            sp.getBoolean(KEY_MOBILE_ONLY_OLD, false)
+        }
+        set(v) = sp.edit().putBoolean(KEY_HAS_PHONE_ONLY, v).remove(KEY_MOBILE_ONLY_OLD).apply()
 
     /** The whole contact-filter selection, as consumed by ContactVisibility. */
     val contactFilterSettings: FilterSettings
-        get() = FilterSettings(deselectedContactSources, excludedContactNames, mobileOnlyContacts)
+        get() = FilterSettings(deselectedContactSources, excludedContactNames, hasPhoneOnlyContacts)
 
     val contactFilterActive: Boolean
         get() = contactFilterSettings.isActive
@@ -224,7 +232,8 @@ class Prefs(context: Context) : LanguageSource, TimingSource {
         const val KEY_LIST_COUNTDOWN_HALF_S = "list_countdown_half_s"
         private const val KEY_CONTINUE_WHEN_HIDDEN = "continue_when_hidden"
         private const val KEY_DESELECTED_SOURCES = "deselected_contact_sources"
-        private const val KEY_MOBILE_ONLY = "mobile_only_contacts"
+        private const val KEY_HAS_PHONE_ONLY = "has_phone_only_contacts"
+        private const val KEY_MOBILE_ONLY_OLD = "mobile_only_contacts"
         private const val KEY_MIGRATED_V30 = "migrated_v30_shadow_sources"
         private const val KEY_EXCLUDED_NAMES = "excluded_contact_names"
         const val LIST_COUNTDOWN_DEFAULT_HALF_S = 0

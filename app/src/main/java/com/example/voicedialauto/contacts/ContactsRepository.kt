@@ -7,6 +7,7 @@ import android.provider.ContactsContract.CommonDataKinds.GroupMembership
 import android.provider.ContactsContract.CommonDataKinds.Nickname
 import android.provider.ContactsContract.CommonDataKinds.Phone
 import android.provider.ContactsContract.CommonDataKinds.StructuredName
+import android.provider.ContactsContract.Contacts
 import android.provider.ContactsContract.Data
 import android.provider.ContactsContract.Groups
 import android.provider.ContactsContract.RawContacts
@@ -28,8 +29,13 @@ class ContactsRepository(private val context: Context) {
         if (!hasPermission()) return ContactCatalog.EMPTY
         val app = context.applicationContext
         val phones = loadPhones(app)
-        if (phones.isEmpty()) return ContactCatalog.EMPTY
-        val contactIds = phones.map { it.contactId }.toSet()
+        // People with no number at all are part of the model (shown/counted; the
+        // has-phone-only switch hides them). Best-effort like copies/groups.
+        val phoneless = runCatching { loadPhoneless(app) }
+            .onFailure { android.util.Log.w(TAG, "phoneless failed", it) }
+            .getOrDefault(emptyList())
+        if (phones.isEmpty() && phoneless.isEmpty()) return ContactCatalog.EMPTY
+        val contactIds = phones.map { it.contactId }.toSet() + phoneless.map { it.contactId }
 
         val aliases = runCatching { loadAliases(app, contactIds) }
             .onFailure { android.util.Log.w(TAG, "aliases failed", it) }
@@ -43,7 +49,7 @@ class ContactsRepository(private val context: Context) {
             .onFailure { android.util.Log.w(TAG, "groups failed", it) }
             .getOrDefault(emptyMap())
 
-        return ContactCatalogBuilder.build(phones, copies, groupTitles, aliases)
+        return ContactCatalogBuilder.build(phones, copies, groupTitles, aliases, phoneless)
     }
 
     private fun loadPhones(app: Context): List<RawPhone> {
@@ -92,6 +98,26 @@ class ContactsRepository(private val context: Context) {
                     customLabel = customLabel,
                     isSuperPrimary = c.getInt(iSp) != 0,
                 )
+            }
+        }
+        return rows
+    }
+
+    /** Aggregated contacts with no phone number (HAS_PHONE_NUMBER = 0). */
+    private fun loadPhoneless(app: Context): List<PhonelessContact> {
+        val rows = ArrayList<PhonelessContact>()
+        app.contentResolver.query(
+            Contacts.CONTENT_URI,
+            arrayOf(Contacts._ID, Contacts.DISPLAY_NAME_PRIMARY),
+            "${Contacts.HAS_PHONE_NUMBER}=0",
+            null, null,
+        )?.use { c ->
+            val iId = c.getColumnIndexOrThrow(Contacts._ID)
+            val iName = c.getColumnIndex(Contacts.DISPLAY_NAME_PRIMARY)
+            while (c.moveToNext()) {
+                val name = (if (iName >= 0) c.getString(iName) else null)?.trim().orEmpty()
+                if (name.isEmpty()) continue
+                rows += PhonelessContact(c.getLong(iId), name)
             }
         }
         return rows

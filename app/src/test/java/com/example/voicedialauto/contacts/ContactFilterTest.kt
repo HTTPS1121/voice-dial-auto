@@ -9,8 +9,8 @@ import org.junit.Test
 /**
  * Visibility rules (SPEC §6a): one function for recognition, lists and counts.
  * Deselecting a source hides its people with no bypass through another real copy;
- * shadow accounts are not sources at all; mobile-only hides landline-only people
- * and dials the mobile.
+ * shadow accounts are not sources at all; has-phone-only hides only people with no
+ * number at all — a landline-only person stays shown and dialable.
  */
 class ContactFilterTest {
 
@@ -32,6 +32,7 @@ class ContactFilterTest {
     /**
      * דנה: Google/משפחה, mobile+home. יוסי: Google/עבודה + local copy, mobile.
      * משה: Google/עבודה, landline only. חני: WhatsApp only (shadow), mobile.
+     * רות: Google/משפחה, no number at all.
      */
     private fun catalog(): ContactCatalog {
         val g1 = copy(1, "me@gmail.com", "com.google", setOf(10))
@@ -39,6 +40,8 @@ class ContactFilterTest {
         val l2 = copy(3, null, null)
         val g4 = copy(4, "me@gmail.com", "com.google", setOf(11))
         val wa5 = copy(5, "0544444444", "com.whatsapp")
+        val g6 = copy(6, "me@gmail.com", "com.google", setOf(10))
+        val wa7 = copy(7, "0507777777", "com.whatsapp")
         return ContactCatalogBuilder.build(
             phones = listOf(
                 phone(1, g1.rawId, "דנה כהן", "050-1111111"),
@@ -48,9 +51,11 @@ class ContactFilterTest {
                 phone(4, g4.rawId, "משה כהן", "03-3333333", type = 1),
                 phone(5, wa5.rawId, "חני כהן", "054-4444444"),
             ),
-            copies = listOf(g1, g2, l2, g4, wa5),
+            copies = listOf(g1, g2, l2, g4, wa5, g6, wa7),
             groupTitles = mapOf(10L to "משפחה", 11L to "עבודה"),
             aliasesByContactId = emptyMap(),
+            // רות: real copy, no number at all. Contact 7: phoneless shadow-only, ignored.
+            phoneless = listOf(PhonelessContact(6, "רות כהן"), PhonelessContact(7, "צל בלי מספר")),
         )
     }
 
@@ -60,8 +65,8 @@ class ContactFilterTest {
     @Test
     fun defaultShowsEveryone() {
         val snap = ContactVisibility.snapshot(catalog(), FilterSettings())
-        assertEquals(4, snap.shownCount)
-        assertEquals(4, snap.totalCount)
+        assertEquals(5, snap.shownCount)
+        assertEquals(5, snap.totalCount)
         assertEquals(setOf("דנה כהן", "יוסי לוי", "משה כהן", "חני כהן"), shownNames(catalog(), FilterSettings()))
         // Shadow account never appears in Settings.
         assertEquals(setOf("me@gmail.com", "מקומי (במכשיר)"), snap.accounts.map { it.title }.toSet())
@@ -90,7 +95,7 @@ class ContactFilterTest {
         assertEquals(setOf("חני כהן"), shownNames(catalog, settings))
         val snap = ContactVisibility.snapshot(catalog, settings)
         assertEquals(1, snap.shownCount)
-        assertEquals(4, snap.totalCount)
+        assertEquals(5, snap.totalCount)
     }
 
     @Test
@@ -103,18 +108,31 @@ class ContactFilterTest {
     }
 
     @Test
-    fun mobileOnlyHidesLandlineOnlyAndDialsMobile() {
-        val snap = ContactVisibility.snapshot(catalog(), FilterSettings(mobileOnly = true))
-        assertEquals(setOf("דנה כהן", "יוסי לוי", "חני כהן"), snap.entries.map { it.displayName }.toSet())
-        assertEquals(3, snap.shownCount)
-        assertEquals(4, snap.totalCount)
-        // Every dial entry is a mobile number.
-        assertTrue(snap.entries.all { it.isMobile })
-        assertTrue(snap.entries.all { MobileNumbers.isIsraeliMobile(it.number) })
+    fun hasPhoneOnlyKeepsLandlineOnlyAndHidesPhoneless() {
+        val snap = ContactVisibility.snapshot(catalog(), FilterSettings(hasPhoneOnly = true))
+        // משה (landline only) stays shown and dialable; רות (no number) is hidden.
+        assertEquals(
+            setOf("דנה כהן", "יוסי לוי", "משה כהן", "חני כהן"),
+            snap.entries.map { it.displayName }.toSet(),
+        )
+        assertTrue(snap.entries.any { it.displayName == "משה כהן" && it.number == "03-3333333" })
+        assertEquals(4, snap.shownCount)
+        assertEquals(5, snap.totalCount)
     }
 
     @Test
-    fun mobileOnlyDialsMobileEvenWhenDefaultIsLandline() {
+    fun phonelessShownAndCountedWhenSwitchOff() {
+        val snap = ContactVisibility.snapshot(catalog(), FilterSettings())
+        // רות is shown/counted but produces no dial entry (nothing to dial).
+        assertEquals(5, snap.shownCount)
+        assertEquals(5, snap.totalCount)
+        assertFalse(snap.entries.any { it.displayName == "רות כהן" })
+        // Phoneless shadow-only contact never enters the model at all.
+        assertFalse(catalog().persons.any { it.displayName == "צל בלי מספר" })
+    }
+
+    @Test
+    fun hasPhoneOnlyDoesNotChangeDialChoice() {
         val g = copy(1, "me@gmail.com", "com.google")
         val catalog = ContactCatalogBuilder.build(
             listOf(
@@ -123,12 +141,16 @@ class ContactFilterTest {
             ),
             listOf(g), emptyMap(), emptyMap(),
         )
-        // Off: the user's default (landline) is the dial target, as before.
-        val off = ContactVisibility.snapshot(catalog, FilterSettings())
-        assertEquals(listOf("03-1111111"), off.entries.map { it.number })
-        // On: dialing goes to the mobile.
-        val on = ContactVisibility.snapshot(catalog, FilterSettings(mobileOnly = true))
-        assertEquals(listOf("050-1111111"), on.entries.map { it.number })
+        // The user's default (landline) is the dial target, switch on or off.
+        assertEquals(
+            listOf("03-1111111"),
+            ContactVisibility.snapshot(catalog, FilterSettings()).entries.map { it.number },
+        )
+        assertEquals(
+            listOf("03-1111111"),
+            ContactVisibility.snapshot(catalog, FilterSettings(hasPhoneOnly = true))
+                .entries.map { it.number },
+        )
     }
 
     @Test
@@ -138,31 +160,38 @@ class ContactFilterTest {
             FilterSettings(),
             FilterSettings(setOf(familyKey)),
             FilterSettings(setOf(workKey), excludedNames = listOf("דנה כהן")),
-            FilterSettings(mobileOnly = true),
-            FilterSettings(setOf(localUngrouped), mobileOnly = true),
-            FilterSettings(ContactFilter.deselectAll(catalog.accounts), mobileOnly = true),
+            FilterSettings(hasPhoneOnly = true),
+            FilterSettings(setOf(localUngrouped), hasPhoneOnly = true),
+            FilterSettings(ContactFilter.deselectAll(catalog.accounts), hasPhoneOnly = true),
         )
         for (settings in cases) {
             val snap = ContactVisibility.snapshot(catalog, settings)
-            // Shown count == distinct people behind the dial entries.
-            assertEquals(snap.shownCount, snap.entries.map { it.personId }.toSet().size)
+            // Shown count == distinct people behind the dial entries, plus visible
+            // phoneless people when the switch is off (they have nothing to dial).
+            val dialableShown = snap.entries.map { it.personId }.toSet().size
+            if (settings.hasPhoneOnly) {
+                assertEquals(snap.shownCount, dialableShown)
+            } else {
+                assertTrue(snap.shownCount >= dialableShown)
+            }
             assertEquals(catalog.persons.size, snap.totalCount)
         }
     }
 
     @Test
     fun accountBadgesReflectOtherRules() {
-        // With mobile-only on, משה (landline only, עבודה) no longer counts in badges.
-        val snap = ContactVisibility.snapshot(catalog(), FilterSettings(mobileOnly = true))
+        // With has-phone-only on, רות (no number, משפחה) no longer counts in badges;
+        // משה (landline only, עבודה) still does.
+        val snap = ContactVisibility.snapshot(catalog(), FilterSettings(hasPhoneOnly = true))
         val google = snap.accounts.single { it.key == googleKey }
-        assertEquals(2, google.contactCount) // דנה + יוסי
+        assertEquals(3, google.contactCount) // דנה + יוסי + משה
         val byTitle = google.labels.associate { it.title to it.contactCount }
-        assertEquals(mapOf("משפחה" to 1, "עבודה" to 1), byTitle)
+        assertEquals(mapOf("משפחה" to 1, "עבודה" to 2), byTitle)
         // Excluding דנה drops her from the badge too.
         val snap2 = ContactVisibility.snapshot(catalog(), FilterSettings(excludedNames = listOf("דנה כהן")))
         val google2 = snap2.accounts.single { it.key == googleKey }
-        assertEquals(2, google2.contactCount) // יוסי + משה
-        assertEquals(0, google2.labels.single { it.title == "משפחה" }.contactCount)
+        assertEquals(3, google2.contactCount) // יוסי + משה + רות
+        assertEquals(1, google2.labels.single { it.title == "משפחה" }.contactCount) // רות
     }
 
     @Test
@@ -172,10 +201,13 @@ class ContactFilterTest {
         // change made mid-load is what the finished load serves.
         val catalog = catalog()
         val atLoadStart = FilterSettings()
-        val changedMidLoad = FilterSettings(setOf(familyKey), mobileOnly = true)
-        assertEquals(4, ContactVisibility.snapshot(catalog, atLoadStart).shownCount)
+        val changedMidLoad = FilterSettings(setOf(familyKey), hasPhoneOnly = true)
+        assertEquals(5, ContactVisibility.snapshot(catalog, atLoadStart).shownCount)
         val served = ContactVisibility.snapshot(catalog, changedMidLoad)
-        assertEquals(setOf("יוסי לוי", "חני כהן"), served.entries.map { it.displayName }.toSet())
+        assertEquals(
+            setOf("יוסי לוי", "משה כהן", "חני כהן"),
+            served.entries.map { it.displayName }.toSet(),
+        )
     }
 
     @Test
